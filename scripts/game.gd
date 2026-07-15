@@ -35,10 +35,7 @@ var _hint: Label
 var _hint_t := 0.0
 var _fade: ColorRect
 var _phase := Phase.WALK_IN
-var _threw := false
-var _stone: Node3D
-var _stone_from := Vector3.ZERO
-var _stone_to := Vector3.ZERO
+var _projectiles: Array = []   # thrown objects mid-flight (ballistic)
 
 func _ready() -> void:
 	_vp = $View/SubViewport
@@ -236,7 +233,9 @@ func _scatter_nature() -> void:
 		var f: String = rocks[rng.randi() % rocks.size()]
 		var x := rng.randf_range(-14, 14)
 		var z := rng.randf_range(-9, 5)
-		_place(f, Vector3(x, 0, z), rng.randf_range(0, TAU), rng.randf_range(0.6, 1.3))
+		var r := _place(f, Vector3(x, 0, z), rng.randf_range(0, TAU), rng.randf_range(0.6, 1.3))
+		if f.begins_with("rock_small"):
+			r.add_to_group("pickable")     # loose stones can be picked up anywhere
 	var flora := ["grass.glb", "grass_large.glb", "grass_leafs.glb",
 		"plant_bush.glb", "plant_bushSmall.glb", "plant_bushDetailed.glb",
 		"mushroom_tanGroup.glb", "flower_yellowA.glb"]
@@ -264,6 +263,7 @@ func _spawn_actors() -> void:
 	_man.position = MAN_START
 	_world.add_child(_man)
 	_man.set("corner", CORNER)
+	_man.connect("thrown", _on_thrown)
 
 	# the stray dog — on the porch, his spot
 	_dog = Node3D.new()
@@ -275,6 +275,11 @@ func _spawn_actors() -> void:
 
 	# the discarded thing he leaves behind — a chewed stick (a small log)
 	_stick = _place("log.glb", STICK_POS, deg_to_rad(35), 0.5)
+	_stick.add_to_group("pickable")
+	# loose stones near the tree — ammo to drive the dog off (or anything you pick up)
+	_place("rock_smallA.glb", CORNER + Vector3(1.1, 0, 0.9), 0.4, 0.4).add_to_group("pickable")
+	_place("rock_smallB.glb", CORNER + Vector3(-0.9, 0, 1.2), 1.2, 0.4).add_to_group("pickable")
+	_place("rock_smallE.glb", CORNER + Vector3(0.3, 0, 1.6), 2.1, 0.4).add_to_group("pickable")
 
 	# the one warm thing — a small fire by the dry spot under the tree, held dark
 	# until he settles (he lights it when he stays)
@@ -332,6 +337,7 @@ func _build_camera() -> void:
 
 func _process(dt: float) -> void:
 	_step_intro(dt)
+	_step_projectiles(dt)
 
 	# the warm lamp eases up only once he's sheltered (mirrors glow.gd)
 	var target := 3.8 if Blackboard.get_flag("sheltered") else 0.0
@@ -339,7 +345,8 @@ func _process(dt: float) -> void:
 
 	# top-down follow — the man drifts toward centre-frame, keeping the fixed angle
 	if _man:
-		var focus := _man.position * 0.75   # bias toward the composed scene centre
+		# follow him; drift slightly toward the tree so the destination stays in frame
+		var focus: Vector3 = _man.position.lerp(CORNER, 0.25)
 		var want := focus + CAM_OFFSET
 		_cam.position = _cam.position.lerp(want, minf(1.0, 2.0 * dt))
 		_cam.look_at(focus + Vector3(0, 0.4, 0), Vector3.UP)
@@ -365,15 +372,6 @@ func _begin_intro() -> void:
 	tw.tween_property(_fade, "color:a", 0.0, 2.6)
 
 func _step_intro(dt: float) -> void:
-	# the dog circles and barks at him under the tree; when he reaches the dry spot
-	# he throws a stone to drive it off — bitter, pushing everything away, and only
-	# THEN does it bolt. (The thaw is the rest of the game: Ove and the cat.)
-	if _dog and not _threw and int(_dog.get("state")) == 1 \
-			and _man.position.distance_to(CORNER) < 2.0:
-		_threw = true
-		_throw_stone()
-		_dog.call("spook")
-
 	match _phase:
 		Phase.WALK_IN:
 			# he trudges in from the dark — slow, heavy — then hands over control
@@ -382,12 +380,13 @@ func _step_intro(dt: float) -> void:
 			if to.length() < 0.3:
 				_man.set("locked", false)
 				_phase = Phase.CONTROL
-				_hint.text = "WASD  walk to the old house    Space  sit under the porch"
-				_hint_t = 6.0
+				_hint.text = "WASD  move     E  pick up a stone,  hold E  to throw it     Space  sit"
+				_hint_t = 9.0
 			else:
 				_man.position += to.normalized() * 1.5 * dt
 		Phase.CONTROL:
-			# the dog script guards & flees on its own; we wait for him to shelter
+			# the dog defends the tree, aggressive; you drive it off (throw a stone,
+			# or push into it) then take the dry spot and sit
 			if _man.get("seated"):
 				_phase = Phase.SETTLED
 				_on_settled()
@@ -403,22 +402,43 @@ func _on_settled() -> void:
 	_hint.text = ""
 	_hint_t = 0.0
 
-## The man hurls a stone after the fleeing dog — a bitter, wordless shove.
-func _throw_stone() -> void:
-	_stone = _place("rock_smallA.glb", _man.position + Vector3(0, 1.0, 0), 0.0, 0.2)
-	_stone_from = _man.position + Vector3(0, 1.0, 0)
-	_stone_to = _dog.position + Vector3(0, 0.2, 0)
-	Audio.play_yelp()
-	var tw := create_tween()
-	tw.tween_method(_stone_arc, 0.0, 1.0, 0.5)
-	tw.tween_callback(func(): if is_instance_valid(_stone): _stone.queue_free())
+# --- pick up / throw ---------------------------------------------------------
 
-func _stone_arc(t: float) -> void:
-	if not is_instance_valid(_stone):
+## The man released a held object (man3d `thrown`): power 0 = a drop, else a throw.
+func _on_thrown(obj: Node3D, from_pos: Vector3, dir: Vector3, power: float) -> void:
+	if not is_instance_valid(obj):
 		return
-	var p := _stone_from.lerp(_stone_to, t)
-	p.y += sin(t * PI) * 1.1          # a low, thrown arc
-	_stone.position = p
+	obj.reparent(_world)
+	obj.global_position = from_pos
+	if power <= 0.0:
+		obj.global_position.y = 0.06        # set it down at his feet
+		obj.add_to_group("pickable")
+		return
+	var vel := dir * power + Vector3(0, power * 0.5, 0)   # ballistic arc
+	_projectiles.append({"node": obj, "vel": vel, "hit": false})
+
+func _step_projectiles(dt: float) -> void:
+	for p in _projectiles.duplicate():
+		var n: Node3D = p["node"]
+		if not is_instance_valid(n):
+			_projectiles.erase(p)
+			continue
+		p["vel"] += Vector3(0, -20.0, 0) * dt
+		n.global_position += p["vel"] * dt
+		# a thrown thing that passes over or lands near the dog drives it off
+		# (horizontal distance — the arc flies above the small dog)
+		if not p["hit"] and _dog and int(_dog.get("state")) < 2:
+			var a := n.global_position
+			var b: Vector3 = _dog.global_position
+			var xz := Vector2(a.x - b.x, a.z - b.z).length()
+			if xz < 1.6:
+				p["hit"] = true
+				Audio.play_yelp()
+				_dog.call("spook")
+		if n.global_position.y <= 0.06:
+			n.global_position.y = 0.06
+			n.add_to_group("pickable")            # it can be picked up again
+			_projectiles.erase(p)
 
 func _build_fade() -> void:
 	var layer := CanvasLayer.new()

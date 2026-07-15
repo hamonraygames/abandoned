@@ -3,13 +3,13 @@
 importer="scene"
 importer_version=1
 type="PackedScene"
-uid="uid://bxvnukovkex07"
-path="res://.godot/imported/Knight.glb-2d339b188663675a99ab75b4ed8ed27b.scn"
+uid="uid://b86jclhr4k8s6"
+path="res://.godot/imported/dog.glb-9daa44519f80158b0d425636cb88889b.scn"
 
 [deps]
 
-source_file="res://assets/models/char/Knight.glb"
-dest_files=["res://.godot/imported/Knight.glb-2d339b188663675a99ab75b4ed8ed27b.scn"]
+source_file="res://assets/models/world/dog.glb"
+dest_files=["res://.godot/imported/dog.glb-9daa44519f80158b0d425636cb88889b.scn"]
 
 [params]
 

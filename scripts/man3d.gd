@@ -1,9 +1,10 @@
 extends CharacterBody3D
-## The man — the hooded wanderer (KayKit Rogue_Hooded, rigged + animated). A
-## CharacterBody3D so he collides with the world (can't walk through the barn).
-## He shelters under the old tree; he reads as small and alone.
+## The man — a lean, normally-proportioned rigged figure (Quaternius base rig: no
+## weapons, no chibi bulk), darkened to a cold silhouette. A CharacterBody3D so he
+## collides with the world (can't walk through the barn). He shelters under the old
+## tree; he reads as small and alone. He is sad: he only ever walks, never runs.
 
-const MODEL := "res://assets/models/char/Rogue_Hooded.glb"
+const MODEL := "res://assets/models/char/base.glb"
 # He is sad and heavy. At the start he only trudges (purpose = 0); as he finds a
 # reason across the game, `purpose` rises and he moves faster. He never runs.
 const SPEED_HEAVY := 1.5
@@ -12,15 +13,25 @@ const SPEED_LIGHT := 3.0
 # locked to actual ground speed / this, so the feet always plant — no sliding.
 const NATURAL_WALK := 2.0
 const TURN := 6.0
-const PICK_RANGE := 2.2
 const CORNER_RANGE := 2.4
-const MODEL_SCALE := 0.5
+const MODEL_SCALE := 0.72   # base rig is ~1.83u tall -> a ~1.3u figure
+# pick-up / charge-throw: tap E near a thing to lift it; while holding, HOLD E to
+# charge and release to throw (longer = harder/further), a quick tap just drops it.
+const PICK_RANGE := 1.9
+const HOLD_OFFSET := Vector3(0.2, 0.9, 0.25)
+const DROP_TIME := 0.18     # release under this = drop at feet
+const MAX_CHARGE := 0.9     # seconds to a full-power throw
+const MIN_POWER := 4.0
+const MAX_POWER := 11.0
 
-var board: Node3D          # assigned by game.gd
+signal thrown(node: Node3D, from_pos: Vector3, dir: Vector3, power: float)
+
 var corner: Vector3        # assigned by game.gd
-var carrying := false
 var seated := false
 var locked := false        # intro director drives position; ignore player input
+var _held: Node3D = null
+var _charging := false
+var _charge_t := 0.0
 
 var _model: Node3D
 var _anim: AnimationPlayer
@@ -56,7 +67,7 @@ func _physics_process(dt: float) -> void:
 	if seated:
 		Audio.set_walking(false)
 		if _anim: _anim.speed_scale = 1.0
-		_play(["Sit_Floor_Idle", "Sit_Chair_Idle", "Idle"])
+		_play(["Sitting_Idle", "Sitting", "Idle"])
 		return
 
 	var purpose: float = Blackboard.get_flag("purpose")
@@ -88,7 +99,7 @@ func _physics_process(dt: float) -> void:
 			velocity = Vector3.ZERO
 
 	if moving:
-		_play(["Walking_A", "Walking_B", "Walking_C"])
+		_play(["Walk"])
 		# lock stride to ground speed so his feet never slide
 		if _anim: _anim.speed_scale = clampf(ground / NATURAL_WALK, 0.5, 1.3)
 	else:
@@ -100,9 +111,12 @@ func _physics_process(dt: float) -> void:
 	_model.rotation.y = lerp_angle(_model.rotation.y, _face, minf(1.0, TURN * dt))
 	_prev_pos = position
 
-	if carrying and board:
-		board.position = position + Vector3(0, 1.1, 0)
-		board.rotation = Vector3(0, _model.rotation.y, deg_to_rad(90))
+	# charging a throw: accumulate hold time (the held object trails a wind-up)
+	if _charging:
+		_charge_t = minf(_charge_t + dt, MAX_CHARGE)
+		if is_instance_valid(_held):
+			var pull := lerpf(0.0, -0.35, _charge_t / MAX_CHARGE)
+			_held.position = HOLD_OFFSET + Vector3(0, 0, pull)
 
 func _key(a: int, b: int) -> bool:
 	return Input.is_physical_key_pressed(a) or Input.is_physical_key_pressed(b)
@@ -110,35 +124,57 @@ func _key(a: int, b: int) -> bool:
 func _input(event: InputEvent) -> void:
 	if locked:
 		return
-	if event is InputEventKey and event.pressed and not event.echo:
+	if event is InputEventKey and not event.echo:
 		if event.keycode == KEY_E:
-			_toggle_board()
-		elif event.keycode == KEY_SPACE:
+			if event.pressed: _e_press()
+			else: _e_release()
+		elif event.keycode == KEY_SPACE and event.pressed:
 			_toggle_sit()
 
-func _toggle_board() -> void:
+func _e_press() -> void:
 	if seated:
 		return
-	if carrying:
-		if position.distance_to(corner) < CORNER_RANGE:
-			board.position = corner + Vector3(0, 0.15, 0)
-			board.rotation = Vector3.ZERO
-			carrying = false
-			Blackboard.set_flag("board_placed", true)
-		else:
-			board.position = position + Vector3(0, 0.1, 0)
-			board.rotation = Vector3.ZERO
-			carrying = false
-			Blackboard.set_flag("board_placed", false)
-	elif board and position.distance_to(board.position) < PICK_RANGE:
-		carrying = true
-		Blackboard.set_flag("board_placed", false)
+	if _held == null:
+		_try_pickup()
+	else:
+		_charging = true         # start winding up a throw
+		_charge_t = 0.0
+
+## Release E: a quick tap drops it at your feet, a longer hold throws it — power
+## scales with how long you held.
+func _e_release() -> void:
+	if _held == null or not _charging:
+		return
+	var forward := Vector3(sin(_face), 0, cos(_face))
+	var power := 0.0
+	if _charge_t >= DROP_TIME:
+		power = clampf(remap(_charge_t, DROP_TIME, MAX_CHARGE, MIN_POWER, MAX_POWER),
+			MIN_POWER, MAX_POWER)
+	thrown.emit(_held, _held.global_position, forward, power)
+	_held = null
+	_charging = false
+
+func _try_pickup() -> void:
+	var best: Node3D = null
+	var best_d := PICK_RANGE
+	for n in get_tree().get_nodes_in_group("pickable"):
+		if not is_instance_valid(n):
+			continue
+		var dd: float = global_position.distance_to(n.global_position)
+		if dd < best_d:
+			best_d = dd
+			best = n
+	if best:
+		best.remove_from_group("pickable")   # can't re-pick while it's in hand
+		best.reparent(self)
+		best.position = HOLD_OFFSET
+		_held = best
 
 func _toggle_sit() -> void:
 	if seated:
 		seated = false
 		Blackboard.set_flag("man_seated", false)
-	elif not carrying and position.distance_to(corner) < CORNER_RANGE:
+	elif _held == null and position.distance_to(corner) < CORNER_RANGE:
 		position = corner
 		seated = true
 		Blackboard.set_flag("man_seated", true)
@@ -154,20 +190,25 @@ func _find_anim(root: Node) -> AnimationPlayer:
 			return found
 	return null
 
-## Play the best-matching clip for `keys`: exact (case-insensitive) name match
-## wins over a substring match, so "Idle" never resolves to "2H_Melee_Idle".
+## Play the best-matching clip for `keys`. Clips ship prefixed by their armature
+## ("Rig|Idle"), so match the part AFTER the last "|" — exact first, so "Idle"
+## resolves to "Rig|Idle" and never to "Rig|Crouch_Idle" or "Rig|Sitting_Idle".
 func _play(keys: Array) -> void:
 	if not _anim:
 		return
 	var list := _anim.get_animation_list()
 	for k in keys:
 		for name in list:
-			if name.nocasecmp_to(k) == 0:
+			if _clip_key(name).nocasecmp_to(k) == 0:
 				_switch(name); return
 	for k in keys:
 		for name in list:
-			if name.findn(k) != -1:
+			if _clip_key(name).findn(k) != -1:
 				_switch(name); return
+
+func _clip_key(name: String) -> String:
+	var i := name.rfind("|")
+	return name.substr(i + 1) if i >= 0 else name
 
 func _switch(name: String) -> void:
 	if _cur_anim != name:

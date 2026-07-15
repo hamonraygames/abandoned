@@ -18,12 +18,11 @@ All CC0, no attribution required, credited anyway.
 - `models/world/*.glb` — **Kenney** "Nature Kit" and "Survival Kit" (trees,
   stumps, rocks, grass, fences, logs, campfire, ground, wrecked-structure
   pieces, autumn tree). CC0. https://kenney.nl/assets
-- `models/world/Dog.fbx` (+ `.obj`/`.mtl`) — **Quaternius** "Animal Pack Vol.2"
-  (animated low-poly dog). CC0. https://quaternius.com ·
-  https://opengameart.org/content/animated-animales-low-poly
-- `models/char/Rogue_Hooded.glb`, `Knight.glb` — **KayKit "Character Pack:
-  Adventurers"** by Kay Lousberg (rigged + animated; the hooded rogue is the
-  wanderer). CC0. https://kaylousberg.itch.io/kaykit-adventurers
+- `models/world/dog.glb` — rigged + animated low-poly dog (Skeleton3D with
+  walk/run/headbutt), **Quaternius** via **Poly Pizza**. CC0. https://poly.pizza/m/2kUk0QqpCg
+- `models/char/base.glb` — **Quaternius "Animated Base Character"** via **Poly
+  Pizza**: the man. Lean, normally-proportioned, no weapons, full clip set
+  (Idle / Walk / Sitting_Idle / ...). CC0. https://poly.pizza/m/cwYvO5UauX
 - `models/world/Willow_*.fbx`, `CommonTree_Dead_*.fbx`, `BirchTree*.fbx` —
   **Quaternius "Ultimate Nature Pack"** (sad weeping willow + dead/gnarled/bare
   trees). CC0. https://quaternius.com ·

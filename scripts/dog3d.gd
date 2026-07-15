@@ -1,21 +1,24 @@
 extends Node3D
-## The stray dog (Quaternius, rigged). He was here first — the dry patch under the
-## old tree is HIS. When the man comes he doesn't just run: he gets scared, barks
-## AT the man and circles him, agitated — until the man throws something, and only
-## then does he bolt into the rain, the barking thinning until it's gone. The
-## abandoned man drives off someone smaller. (Ove and the cat: hate first.)
+## The stray dog (rigged GLB — proper skeleton, so he actually walks/runs, not
+## slides). He is NOT timid at first: this is his place, and he defends it. He
+## charges the man, barks in his face, lunges and headbutts, backs off, charges
+## again — aggressive. Only when the man drives him off (throws something, or
+## pushes right into him) does he break and bolt into the rain. (Ove & the cat.)
 
-const MODEL := "res://assets/models/world/Dog.fbx"
-const MODEL_SCALE := 0.08
-const HARASS_RANGE := 4.5      # man this close → the dog starts circling & barking
-const CIRCLE_RADIUS := 2.3     # how far out he orbits the man
-const CIRCLE_SPEED := 1.2      # orbit angular speed (rad/s)
-const HARASS_MOVE := 3.4       # how fast he scrabbles around
-const FLEE_SPEED := 3.4        # frightened trot once spooked
-const NATURAL_DOG := 1.5       # ground speed the walk clip reads natural at
-const TURN := 10.0
+const MODEL := "res://assets/models/world/dog.glb"
+const MODEL_SCALE := 0.35
+const DETECT_RANGE := 5.5     # man this close → the dog rouses and confronts him
+const STANDOFF := 2.2         # beyond this he charges in
+const LUNGE := 1.2            # inside this he lunges/headbutts then backs off
+const BREAK_DIST := 0.85      # man pushes THIS close → the dog breaks and flees
+const CHARGE_SPEED := 3.8
+const RETREAT_SPEED := 3.2
+const FLEE_SPEED := 4.2
+const NATURAL_WALK := 1.4
+const NATURAL_RUN := 3.6
+const TURN := 12.0
 
-enum State { GUARD, HARASS, FLEE, GONE }
+enum State { GUARD, AGGRO, FLEE, GONE }
 
 var man: Node3D            # assigned by game.gd
 var home: Vector3          # the dog's spot under the tree (assigned by game.gd)
@@ -23,8 +26,8 @@ var state := State.GUARD
 var fled := false          # read by the intro director
 
 var _flee_target := Vector3.ZERO
-var _harass_a := 0.0
-var _bark_t := 1.4
+var _mode := "hold"        # charge / lunge / hold — picks the animation
+var _bark_t := 1.2
 var _gone_t := 0.0
 var _model: Node3D
 var _anim: AnimationPlayer
@@ -46,26 +49,29 @@ func _process(dt: float) -> void:
 	if not man:
 		return
 	var d := position.distance_to(man.position)
+	var to_man := man.position - position
+	to_man.y = 0.0
+	_mode = "hold"
 
 	match state:
 		State.GUARD:
 			position = position.lerp(home, minf(1.0, 2.0 * dt))
-			_face_toward(man.position - position)
-			_bark(dt, _gain(d), 2.4)
-			if d < HARASS_RANGE:
-				state = State.HARASS
+			_face_toward(to_man)
+			_bark(dt, _gain(d), 2.2)
+			if d < DETECT_RANGE:
+				state = State.AGGRO
 				Blackboard.set_flag("dog_agitated", true)
-				_harass_a = atan2(position.z - man.position.z, position.x - man.position.x)
-		State.HARASS:
-			# scared but defiant — orbit the man, barking AT him, until he throws
-			_harass_a += dt * CIRCLE_SPEED
-			var orbit := man.position + Vector3(cos(_harass_a), 0, sin(_harass_a)) * CIRCLE_RADIUS
-			var to := orbit - position
-			to.y = 0.0
-			if to.length() > 0.02:
-				position += to.normalized() * minf(to.length(), HARASS_MOVE * dt)
-			_face_toward(man.position - position)     # bark at him, not where he runs
-			_bark(dt, _gain(d), 0.55)                  # frantic, close barking
+		State.AGGRO:
+			_face_toward(to_man)                       # always in the man's face
+			if d < BREAK_DIST:
+				spook()                                 # pushed too far — he breaks
+			elif d > STANDOFF:
+				position += to_man.normalized() * CHARGE_SPEED * dt   # charge in
+				_mode = "charge"
+			elif d < LUNGE:
+				position -= to_man.normalized() * RETREAT_SPEED * dt  # lunge, back off
+				_mode = "lunge"
+			_bark(dt, _gain(d), 0.5)                    # frantic, aggressive barking
 		State.FLEE:
 			var to := _flee_target - position
 			to.y = 0.0
@@ -73,9 +79,9 @@ func _process(dt: float) -> void:
 				state = State.GONE
 				_gone_t = 0.0
 			else:
-				var dir := to.normalized()
-				position += dir * FLEE_SPEED * dt
-				_face_toward(dir)
+				position += to.normalized() * FLEE_SPEED * dt
+				_face_toward(to)
+				_mode = "charge"
 			_bark(dt, _gain(d), 0.9)
 		State.GONE:
 			_gone_t += dt
@@ -85,20 +91,30 @@ func _process(dt: float) -> void:
 			else:
 				Blackboard.set_flag("dog_agitated", false)
 
-	# drive legs from real ground speed so he trots instead of sliding
-	var ground := (position - _prev_pos).length() / maxf(dt, 0.0001)
-	if ground > 0.05:
-		_play(["Walking", "Walk"])
-		if _anim: _anim.speed_scale = clampf(ground / NATURAL_DOG, 0.6, 2.4)
-	else:
-		_play(["Idle"])
-		if _anim: _anim.speed_scale = 1.0
-	_prev_pos = position
-
+	_animate(dt)
 	if _model:
 		_model.rotation.y = lerp_angle(_model.rotation.y, _face, minf(1.0, TURN * dt))
 
-## Called by the director when the man throws something at him: he bolts.
+## Drive the clip from what he's doing + how fast he's actually moving (no slide).
+func _animate(dt: float) -> void:
+	var ground := (position - _prev_pos).length() / maxf(dt, 0.0001)
+	_prev_pos = position
+	if not _anim:
+		return
+	if _mode == "lunge":
+		_play(["Headbutt"])
+		_anim.speed_scale = 1.3
+	elif ground > 1.9:
+		_play(["Run"])
+		_anim.speed_scale = clampf(ground / NATURAL_RUN, 0.7, 1.8)
+	elif ground > 0.08:
+		_play(["Walk"])
+		_anim.speed_scale = clampf(ground / NATURAL_WALK, 0.7, 2.0)
+	else:
+		_play(["Idle"])
+		_anim.speed_scale = 1.0
+
+## Called when the man throws something at him (or pushes too close): he bolts.
 func spook() -> void:
 	if state == State.FLEE or state == State.GONE:
 		return
@@ -112,7 +128,7 @@ func spook() -> void:
 	_bark_t = 0.0
 
 func _gain(d: float) -> float:
-	return remap(clampf(d, 2.0, 16.0), 2.0, 16.0, -6.0, -42.0)
+	return remap(clampf(d, 1.5, 16.0), 1.5, 16.0, -5.0, -42.0)
 
 func _bark(dt: float, gain_db: float, interval: float) -> void:
 	_bark_t -= dt
@@ -134,20 +150,26 @@ func _find_anim(root: Node) -> AnimationPlayer:
 			return found
 	return null
 
+## Clips ship prefixed by armature ("AnimalArmature|...|Walk") — match the part
+## after the last "|", exact first so "Idle" never resolves to "Idle_Eating".
 func _play(keys: Array) -> void:
 	if not _anim:
 		return
 	var list := _anim.get_animation_list()
 	for k in keys:
 		for name in list:
-			if name.nocasecmp_to(k) == 0:
+			if _clip_key(name).nocasecmp_to(k) == 0:
 				_switch(name); return
 	for k in keys:
 		for name in list:
-			if name.findn(k) != -1:
+			if _clip_key(name).findn(k) != -1:
 				_switch(name); return
+
+func _clip_key(name: String) -> String:
+	var i := name.rfind("|")
+	return name.substr(i + 1) if i >= 0 else name
 
 func _switch(name: String) -> void:
 	if _cur_anim != name:
-		_anim.play(name, 0.2)
+		_anim.play(name, 0.15)
 		_cur_anim = name
