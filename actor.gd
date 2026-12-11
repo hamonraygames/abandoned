@@ -2,7 +2,7 @@ extends Node3D
 ## A rigged character facing +Z, with "idle", one or more gaits and one-off actions.
 
 const ACCELERATION := 9.0
-const ONCE := ["reach", "pickup", "throw", "take_out", "bark", "sit_down"]
+const ONCE := ["reach", "throw", "sit_down", "stand_up", "lie_down", "rise", "bark"]
 
 var rest := "idle"           # what it does while standing
 var carry := ""              # added to walking and standing, e.g. "_light"
@@ -52,21 +52,53 @@ func outline_when_hidden() -> void:
 	for mesh: MeshInstance3D in find_children("*", "MeshInstance3D", true, false):
 		mesh.material_overlay = mask
 
-## Holds a looping pose until the next move().
-func settle(name: String, blend := 0.2) -> void:
+## Crossfades into an animation and leaves it playing until the next move().
+func pose(name: String, blend := 0.2, speed := 1.0) -> void:
 	_velocity = Vector3.ZERO
 	_acting = 0.0
-	_anim.play(name, blend)
+	_anim.play(name, blend, speed)
 
-## Plays a one-off action; it cannot walk until that has finished.
-func act(name: String, backwards := false) -> void:
-	_anim.play(name, 0.12, -1.0 if backwards else 1.0, backwards)
-	_anim.seek(_anim.get_animation(name).length if backwards else 0.0, true)
-	_acting = _anim.get_animation(name).length
+## Plays a one-off action; it cannot walk until that is nearly over.
+func act(name: String) -> void:
+	_anim.play(name, 0.2)
+	_anim.seek(0.0, true)
+	# hand back before the end, or it snaps to standing before blending
+	_acting = _anim.get_animation(name).length - 0.25
 	_velocity = Vector3.ZERO
 
 func acting() -> bool:
 	return _acting > 0.0
+
+## Where a hand ("L" or "R") or the hips are in the world right now.
+func hand(side: String) -> Vector3:
+	return skeleton.global_transform * (skeleton.get_bone_global_pose(skeleton.find_bone("fore." + side)) * Vector3(0, 0.33, 0))
+
+func hips() -> Vector3:
+	return skeleton.global_transform * skeleton.get_bone_global_pose(skeleton.find_bone("hips")).origin
+
+## Walks there on its own, as far as it can.
+func walk_to(spot: Vector3, can_stand: Callable) -> void:
+	var blocked := 0
+	while blocked < 15:
+		var to := (spot - position) * Vector3(1, 0, 1)
+		if to.length() < 0.07:
+			break
+		var before := position
+		_acting = 0.0
+		move(to.normalized() * clampf(to.length() * 2.5, 0.4, 1.0), get_process_delta_time(), can_stand)
+		blocked = blocked + 1 if position.distance_to(before) < 0.001 else 0
+		await get_tree().process_frame
+	_velocity = Vector3.ZERO
+	pose("idle" + carry, 0.25)
+
+## Turns on its feet to face a point.
+func turn_to(point: Vector3) -> void:
+	var want := atan2(point.x - position.x, point.z - position.z)
+	while absf(angle_difference(rotation.y, want)) > 0.02:
+		rotation.y = rotate_toward(rotation.y, want, 4.5 * get_process_delta_time())
+		_anim.play("walk" + carry, 0.2, 0.7)
+		await get_tree().process_frame
+	pose("idle" + carry, 0.25)
 
 func face(point: Vector3, dt: float) -> void:
 	var to := point - position

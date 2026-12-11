@@ -44,7 +44,8 @@ var _rain: CPUParticles3D
 var _territory: PackedVector2Array
 var _steps: Array
 var sleeping := false
-var _settling := false       # getting into or out of bed
+var busy := false            # in the middle of doing something
+var _seat: Vector3           # where his hips were on the edge of the bed
 var _dark := ColorRect.new()
 var _dimming: Tween
 var _shut_in := 0.0          # 0 in the open, 1 inside with the door closed
@@ -78,7 +79,7 @@ func _ready() -> void:
 	fire = Fire.new(world, house.at(4.15, 3.0, 0.52), soft_dot())
 	add_child(fire)
 
-	man = Actor.new(load("res://models/man.glb"), 1.4, [["walk", 1.05, INF]])
+	man = Actor.new(load("res://models/man.glb"), 1.15, [["walk", 1.1, INF]])
 	dog = Actor.new(load("res://models/dog.glb"), 2.3, [["walk", 0.52, 1.3], ["run", 0.8, INF]])
 	world.add_child(man)
 	world.add_child(dog)
@@ -141,113 +142,162 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		# the porch and floor are higher than the ground
 		var aim := ground(event.position, House.LEVEL)
-		if not sleeping:
+		if items.held != null and not busy and not sleeping and not man.acting():
 			items.throw(aim if house.height(aim) == House.LEVEL else ground(event.position))
 	elif event is InputEventKey and event.pressed and not event.echo:
 		match event.physical_keycode:
 			KEY_C: following = not following
 			KEY_F:
-				if not sleeping:
+				if not busy and not sleeping:
 					items.toggle_lighter()
 			KEY_E: _use()
 
-## Whatever is at hand.
+## Whatever is at hand. `busy` until he has finished doing it.
 func _use() -> void:
-	if man.acting() or house.moving or _settling:
+	if busy or man.acting() or house.moving:
 		return
+	var rock := items.nearest_rock() if items.held == null and items.wood == null else null
+	var action: Callable
 	if sleeping:
-		_get_up()
+		action = _get_up
 	elif _can_take_wood():
-		items.take_wood()
+		action = _take_wood
 	elif house.is_at_door(man.position):
-		_push_door()
+		action = _push_door
 	elif house.is_at_hearth(man.position) and items.wood != null:
-		_lay_wood()
+		action = _lay_wood
 	elif house.is_at_hearth(man.position) and fire.laid and not fire.lit and items.lit:
-		_light_fire()
+		action = _light_fire
 	elif house.is_at_bed(man.position) and items.wood == null:
-		_lie_down()
-	elif items.held == null and items.wood == null and items.nearest_rock() != null:
-		items.pick_up(items.nearest_rock())
+		action = _lie_down
+	elif rock != null:
+		action = _pick_up.bind(rock)
+	if action.is_valid():
+		busy = true
+		await action.call()
+		busy = false
 
 func _can_take_wood() -> bool:
 	return house.is_at_woodpile(man.position, man.rotation.y) and items.held == null and items.wood == null and not fire.laid
 
-func _lay_wood() -> void:
-	man.face(house.at(4.15, 3.0), 1.0)
-	man.act("pickup")
-	await get_tree().create_timer(0.55).timeout
-	items.drop_wood()
-	fire.lay()
-	play("step3", -2.0, 0.5)
+func _wait(seconds: float) -> void:
+	await get_tree().create_timer(seconds).timeout
 
-## Sits on the edge of the bed, then swings his legs up and lies back.
+## Goes down on one knee, does `at_the_bottom`, and gets up again.
+func _kneel(at_the_bottom: Callable) -> void:
+	man.pose("kneel", 0.55)
+	await _wait(0.8)
+	at_the_bottom.call()
+	await _wait(0.25)
+	man.pose("idle" + man.carry, 0.6)
+	await _wait(0.6)
+
+func _pick_up(rock: Node3D) -> void:
+	var back := ((man.position - rock.position) * Vector3(1, 0, 1)).normalized()
+	await man.walk_to(rock.position + back * 0.45, _man_can_stand)
+	await man.turn_to(rock.position)
+	await _kneel(items.grab_rock.bind(rock))
+
+func _take_wood() -> void:
+	if items.lit:
+		items.toggle_lighter()
+	await man.walk_to(house.at(1.97, -0.55), _man_can_stand)
+	await man.turn_to(house.at(1.2, -0.52))
+	await _kneel(func() -> void:
+		items.grab_wood()
+		man.carry = "_wood")
+
+func _to_the_hearth() -> void:
+	await man.walk_to(house.at(4.15, 2.47), _man_can_stand)
+	await man.turn_to(house.at(4.15, 3.0))
+
+func _lay_wood() -> void:
+	await _to_the_hearth()
+	await _kneel(func() -> void:
+		items.burn_wood()
+		man.carry = ""
+		fire.lay())
+
+func _light_fire() -> void:
+	await _to_the_hearth()
+	await _kneel(func() -> void:
+		play("lighter", -4.0, 0.9)
+		fire.light())
+
+## With an armful he puts it down beside the door, opens it, and picks it up again.
+func _push_door() -> void:
+	var inside := house.local(man.position).y > -0.15
+	await man.walk_to(house.at(2.3, 0.85) if inside else house.at(2.2, -0.66), _man_can_stand)
+	var armful := items.wood != null
+	if armful:
+		var here := house.local(man.position)
+		await man.turn_to(house.at(here.x + 1.0, here.y))
+		await _kneel(func() -> void:
+			items.set_wood_down()
+			man.carry = "")
+	await man.turn_to(house.at(1.72, 0.55) if house.open else house.at(2.1, 0.0))
+	man.act("reach")
+	await _wait(0.65)
+	play("door", -6.0, 0.85 if house.open else 0.95)
+	house.swing()
+	await _wait(1.1)
+	if armful:
+		await man.turn_to(items.wood.position)
+		await _kneel(func() -> void:
+			items.grab_wood()
+			man.carry = "_wood")
+
+## Sits on the edge of the bed, swings his legs up, and lies back.
 func _lie_down() -> void:
 	if items.lit:
 		items.toggle_lighter()
 	sleeping = true
-	_settling = true
-	var edge := house.at(1.3, 2.0)
-	var to_edge := create_tween().set_parallel()
-	to_edge.tween_property(man, "position", edge, 0.35)
-	to_edge.tween_property(man, "rotation:y", lerp_angle(man.rotation.y, house.yaw() + PI / 2, 1.0), 0.35)
-	await to_edge.finished
+	var anywhere := func(_point: Vector3) -> bool: return true
+	await man.walk_to(house.at(1.4, 2.1), anywhere)
+	await man.turn_to(house.at(3.0, 2.1))      # his back to the bed
 	man.act("sit_down")
-	await get_tree().create_timer(0.78).timeout
-	man.settle("sit")             # a finished one-off drops back to standing
-	await get_tree().create_timer(0.5).timeout
-	man.settle("sleep", 1.2)
-	await create_tween().set_trans(Tween.TRANS_SINE).tween_method(_swing_onto_bed, 0.0, 1.0, 1.4).finished
+	await _wait(1.2)
+	man.pose("sit", 0.15)
+	await _wait(0.5)
+	_seat = man.hips()
+	man.pose("lie_down", 0.8, 0.0)             # sitting up, legs out
+	await _carry_hips(_seat, _mattress(), house.yaw(), 1.0)
+	man.pose("lie_down", 0.0, 0.45)
+	await _carry_hips(_mattress(), _mattress(), house.yaw(), 1.3)
+	man.pose("sleep", 0.2)
+	await _carry_hips(_mattress(), _mattress(), house.yaw(), 0.3)
 	_dim(0.8, 2.5, 0.5)
-	_settling = false
 
 func _get_up() -> void:
-	_settling = true
 	_dim(0.0, 0.8)
-	man.settle("sit", 1.2)
-	await create_tween().set_trans(Tween.TRANS_SINE).tween_method(_swing_onto_bed, 1.0, 0.0, 1.4).finished
-	man.act("sit_down", true)
-	await get_tree().create_timer(1.05).timeout
+	man.pose("rise", 0.2, 0.45)
+	await _carry_hips(_mattress(), _mattress(), house.yaw(), 1.3)
+	man.pose("sit", 0.8)
+	await _carry_hips(_mattress(), _seat, house.yaw() + PI / 2, 1.0)
+	man.act("stand_up")
+	await _wait(0.9)
+	man.pose("idle", 0.2)
 	sleeping = false
-	_settling = false
+
+func _mattress() -> Vector3:
+	return house.at(0.62, 2.3, House.LEVEL + 0.6)
+
+## Turns him while moving his hips from one place to another.
+func _carry_hips(from: Vector3, to: Vector3, yaw: float, seconds: float) -> void:
+	var start := man.rotation.y
+	var t := 0.0
+	while t < 1.0:
+		await get_tree().process_frame
+		t = minf(1.0, t + get_process_delta_time() / seconds)
+		var eased := smoothstep(0.0, 1.0, t)
+		man.rotation.y = lerp_angle(start, yaw, eased)
+		man.position += from.lerp(to, eased) - man.hips()
 
 func _dim(to: float, seconds: float, delay := 0.0) -> void:
 	if _dimming:
 		_dimming.kill()
 	_dimming = create_tween()
 	_dimming.tween_property(_dark, "color:a", to, seconds).set_delay(delay)
-
-## 0 sitting on the edge, 1 on his back with his head on the pillow.
-func _swing_onto_bed(t: float) -> void:
-	man.rotation = Vector3(-PI / 2 * t, house.yaw() + PI / 2 * (1.0 - t), 0)
-	var hips := house.at(0.97, 2.0, House.LEVEL + 0.52).lerp(house.at(0.62, 2.36, House.LEVEL + 0.6), t)
-	# turn about the hips, not the feet
-	man.position = hips - Basis.from_euler(man.rotation) * Vector3(0, lerpf(0.56, 0.86, t), lerpf(-0.36, 0.0, t)) * man.scale.x
-
-func _light_fire() -> void:
-	man.face(house.at(4.15, 3.0), 1.0)
-	man.act("pickup")
-	await get_tree().create_timer(0.55).timeout
-	play("lighter", -4.0, 0.9)
-	fire.light()
-
-func _push_door() -> void:
-	house.moving = true     # at once, or a second press starts a second push
-	# step out of the way of the swing, and back far enough to reach without going through
-	var here := house.local(man.position)
-	var clear_of_it := man.position
-	if here.y > -0.15 and here.y < 0.95:
-		clear_of_it = house.at(2.4, 0.95)
-	elif here.y <= -0.15 and here.y > -0.72:
-		clear_of_it = house.at(clampf(here.x, 1.95, 2.35), -0.72)
-	if clear_of_it != man.position:
-		create_tween().tween_property(man, "position", clear_of_it, 0.25)
-		await get_tree().create_timer(0.25).timeout
-	man.face(house.at(2.15, 0.0), 1.0)
-	man.act("reach")
-	await get_tree().create_timer(0.32).timeout
-	play("door", -6.0, 0.85 if house.open else 0.95)
-	house.swing()
 
 # --- where feet can go --------------------------------------------------------
 
@@ -552,8 +602,8 @@ func _process(dt: float) -> void:
 	input += Vector2(
 		float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A)),
 		float(Input.is_physical_key_pressed(KEY_S)) - float(Input.is_physical_key_pressed(KEY_W)))
-	input = input.limit_length() if not sleeping else Vector2.ZERO
-	if not sleeping and man.move(Vector3(input.x, 0, input.y), dt, _man_can_stand):
+	input = input.limit_length()
+	if not busy and not sleeping and man.move(Vector3(input.x, 0, input.y), dt, _man_can_stand):
 		_step.stream = _steps.pick_random()
 		var boards := house.height(man.position) > 0.2
 		_step.pitch_scale = randf_range(0.5, 0.6) if boards else randf_range(0.75, 0.9)

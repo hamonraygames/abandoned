@@ -2,56 +2,86 @@
 
 > *You don't win against loneliness. You keep the fire lit.*
 
-One playable 3D scene: a man, a wrecked cabin, a guard dog, rain. Design notes in
-[`ABANDONED.md`](ABANDONED.md). Needs Godot 4.7.
+One playable 3D scene: a man, a wrecked cabin, a guard dog, rain and a lonely song.
+It is a mood study, not a full game. Design notes are in [`ABANDONED.md`](ABANDONED.md).
+
+## Play
+
+Needs Godot 4.7. From the repo folder:
 
 ```sh
-/Applications/Godot.app/Contents/MacOS/Godot --path .
+godot --path .                                        # if godot is on your PATH
+/Applications/Godot.app/Contents/MacOS/Godot --path . # macOS
 ```
+
+Or open the folder in the Godot editor and press Play.
 
 | Key | Does |
 |---|---|
 | WASD or arrows | Walk |
-| E | Door, rock, wood, hearth, bed: whatever is at hand |
-| Left click | Throw the rock where you click |
+| E | Whatever is at hand; the prompt at the bottom says what |
+| Left click | Throw the rock he is holding |
 | F | Lighter on or off |
-| C | Follow camera or the whole painting |
+| C | Close camera or the whole painting |
+
+## Things to do
+
+- **Go inside.** Climb the porch steps and open the door. The roof and walls turn
+  see-through, and it is dark until you take out the lighter.
+- **Light the fire.** Face the wood on the porch and take an armful, carry it to the
+  hearth at the back right, lay it, take out the lighter and light it. The chimney only
+  smokes once the fire is burning. With his arms full he sets the wood down to use the door.
+- **Sleep** in the bed at the back left. E again to get up.
+- **Throw rocks.** Pick one up and click where it should land.
+- **The dog** guards its yard: it keeps a few steps off, barking, stops at the edge when
+  you leave, and goes home. A rock landing near it makes it keep further away for a while.
 
 You can walk anywhere; only solid things stop you. When something hides the man, his
-outline shows through it. In its yard the dog keeps a few steps off, barking; leave the
-yard and it stops at the edge, then goes home.
-A rock landing near it makes it hang further back for a while.
-
-To get a fire: take wood from the porch, lay it in the hearth, take out the lighter, light it.
+outline shows through it.
 
 ## Files
 
 | File | What it does |
 |---|---|
-| `blender/lib.py` | Camera maths, textures cut from `ref/`, mesh builder |
-| `blender/world.py` | Everything that is not a character, placed by pixel on `ref/chapter1.png` |
-| `blender/characters.py` | Man and dog: mesh, skeleton, `idle`, `walk` and (dog) `run`; painted from `ref/man.jpeg` and `ref/dog.png`; strides must match `main.gd` |
-| `main.gd` | Camera, light, weather, sound, controls, where you can walk |
-| `house.gd`, `blender/room.py` | The door, the floors, see-through walls; the furniture |
+| `main.gd` | Camera, light, weather, sound, controls, what E does, where you can walk |
+| `actor.gd` | Walking, turning and animation, for both the man and the dog |
+| `house.gd` | The door, floor heights, see-through walls |
 | `dog_brain.gd` | The dog's behaviour |
-| `items.gd` | Rocks and the lighter |
+| `items.gd` | Rocks, the armful of wood and the lighter |
 | `fire.gd`, `logs.gd` | The hearth fire and the firewood |
-| `audio/` | Sounds and their credits |
-| `actor.gd` | Walking and animation |
-| `*.gdshader` | Wind in the leaves, ground flecks, outlines, mist and colour grade, the characters' painted skins |
+| `*.gdshader` | Wind in the leaves, ground flecks, outlines, mist and colour grade, painted skins |
+| `blender/world.py`, `blender/room.py` | Everything that is not a character, placed by pixel on `ref/chapter1.png`; writes `models/solids.json`, what you cannot walk through |
+| `blender/characters.py` | Man and dog: mesh, skeleton, paint from `ref/man.jpeg` and `ref/dog.png`, the dog's animations |
+| `blender/mocap.py` | Puts the animation library clips (`ref/anim/`) onto the man |
+| `blender/lib.py` | Camera maths, textures cut from `ref/`, mesh builder |
 
 ## After editing a model
 
 ```sh
 blender -b -P blender/world.py
 blender -b -P blender/characters.py
-/Applications/Godot.app/Contents/MacOS/Godot --headless --path . --import
+godot --headless --path . --import
 ```
 
-`shot.gd` renders the painting above the scene, for comparing:
+The camera values in `main.gd` and `blender/lib.py` must stay the same, and the man's
+stride in `main.gd` must match his walk clip. `shot.gd` renders the reference painting
+above the scene, for comparing:
 
 ```sh
-/Applications/Godot.app/Contents/MacOS/Godot --path . --script res://shot.gd -- /full/path/out.png
+godot --path . --script res://shot.gd -- /full/path/out.png
 ```
 
-The camera values in `main.gd` and `blender/lib.py` must stay the same.
+## Credits
+
+All third-party material is CC0.
+
+- Man's animations: Universal Animation Library 1 and 2 by
+  [Quaternius](https://quaternius.com) (`ref/anim/`).
+- Sounds and music: listed in [`audio/CREDITS.md`](audio/CREDITS.md).
+
+## Known gaps
+
+- The dog's animations are hand-written and look it.
+- His hands have no fingers, so held things sit at the hand rather than in a grip.
+- A rock can land where it cannot be picked up again (behind the table, by the door jamb).
+- The kitchen corner is hard to see through the faded front wall.

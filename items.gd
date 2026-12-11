@@ -1,5 +1,5 @@
 extends Node
-## Rocks to pick up and throw, and the lighter out of the satchel.
+## Rocks, firewood and the lighter: what he can have in his hands.
 
 signal landed(at: Vector3)
 
@@ -8,12 +8,13 @@ const RANGE := 7.5
 
 var main: Node
 var man: Node3D
-var held: Node3D
+var held: Node3D             # a rock, in the right hand
+var wood: Node3D             # an armful of firewood
 var lit := false
-var wood: Node3D            # the armful he is carrying
+var _grip: Node3D            # whatever of the wood or rock his hands are on
 var _rocks: Array[Node3D] = []
-var _right: BoneAttachment3D
 var _lighter := Node3D.new()
+var _flame := Sprite3D.new()
 var _glow := OmniLight3D.new()
 var _clock := 0.0
 
@@ -41,12 +42,6 @@ func place_rocks(world: Node3D, spots: Array) -> void:
 		_rocks.append(rock)
 
 func _ready() -> void:
-	_right = _hand("fore.R")
-	var left := _hand("fore.L")
-	left.add_child(_lighter)
-	_lighter.position = Vector3(0, 0.33, 0)
-
-	var case := MeshInstance3D.new()
 	var box := BoxMesh.new()
 	box.size = Vector3(0.045, 0.075, 0.025)
 	var brass := StandardMaterial3D.new()
@@ -54,39 +49,39 @@ func _ready() -> void:
 	brass.metallic = 0.6
 	brass.roughness = 0.4
 	box.material = brass
+	var case := MeshInstance3D.new()
 	case.mesh = box
 	_lighter.add_child(case)
 
-	var flame := Sprite3D.new()
-	flame.name = "Flame"
-	flame.texture = main.soft_dot()
-	flame.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	flame.pixel_size = 0.0022
-	flame.modulate = Color(1.0, 0.72, 0.3)
-	_lighter.add_child(flame)
+	_flame.texture = main.soft_dot()
+	_flame.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_flame.pixel_size = 0.0022
+	_flame.modulate = Color(1.0, 0.72, 0.3)
+	_flame.position = Vector3(0, 0.07, 0)
+	_lighter.add_child(_flame)
+	main.world.add_child(_lighter)
 
 	_glow.light_color = Color(1.0, 0.6, 0.26)
 	_glow.omni_range = 2.3
 	_glow.omni_attenuation = 1.7
 	_glow.shadow_enabled = true
-	man.add_child(_glow)
+	main.world.add_child(_glow)
 	_lighter.visible = false
 	_glow.visible = false
 
-func _hand(bone: String) -> BoneAttachment3D:
-	var hand := BoneAttachment3D.new()
-	man.skeleton.add_child(hand)
-	hand.bone_name = bone
-	return hand
-
+## Keeps what he holds in his hands, whatever they are doing.
 func _process(dt: float) -> void:
 	_clock += dt
+	if _grip == held and held != null:
+		held.global_position = man.hand("R")
+	elif _grip == wood and wood != null:
+		wood.global_position = man.hand("L").lerp(man.hand("R"), 0.5) + Vector3(0, 0.06, 0)
+		wood.rotation.y = man.rotation.y
 	if not _lighter.visible:
 		return
-	var flame: Sprite3D = _lighter.get_node("Flame")
-	flame.global_position = _lighter.global_position + Vector3(0, 0.07, 0)
+	_lighter.global_position = man.hand("L")
 	var flicker := 1.0 + 0.1 * sin(_clock * 17.0) + 0.07 * sin(_clock * 41.0)
-	flame.scale = Vector3(1.0, 1.5, 1.0) * flicker
+	_flame.scale = Vector3(1.0, 1.5, 1.0) * flicker
 	_glow.global_position = _lighter.global_position + Vector3(0, 0.25, 0)
 	_glow.light_energy = 1.1 * flicker
 
@@ -98,61 +93,61 @@ func nearest_rock() -> Node3D:
 			best = rock
 	return best
 
-func pick_up(rock: Node3D) -> void:
+# --- called as his hands get there ---
+
+func grab_rock(rock: Node3D) -> void:
 	_rocks.erase(rock)
 	held = rock
-	man.face(rock.position, 1.0)
-	man.act("pickup")
-	await _wait(0.55)
-	rock.reparent(_right, false)
-	rock.position = Vector3(0, 0.34, 0)
+	_grip = rock
 	main.play("step1", -10.0, 1.5)
 
+func grab_wood() -> void:
+	if wood == null:
+		wood = preload("res://logs.gd").make(4, 0.55)
+		main.world.add_child(wood)
+	_grip = wood
+	main.play("step2", -4.0, 0.5)
+
+## Leaves the armful on the floor where his hands are.
+func set_wood_down() -> void:
+	_grip = null
+	wood.position.y = main.house.height(wood.position) + 0.07
+	main.play("step3", -2.0, 0.5)
+
+func burn_wood() -> void:
+	_grip = null
+	wood.queue_free()
+	wood = null
+
 func throw(at: Vector3) -> void:
-	if held == null or man.acting():
-		return
 	var rock := held
-	var flat := Vector2(at.x - man.position.x, at.z - man.position.z).limit_length(RANGE)
-	var target := Vector3(man.position.x + flat.x, 0, man.position.z + flat.y)
 	var from_him := Vector3(man.position.x, 0, man.position.z)
+	var flat := Vector2(at.x - man.position.x, at.z - man.position.z).limit_length(RANGE)
+	var target := from_him + Vector3(flat.x, 0, flat.y)
 	target = main.house.stop_at_wall(from_him, target)
 	# never into something solid, where he could not get it back
 	while target.distance_to(from_him) > 0.3 and not main.can_stand(target, 0.1):
 		target = target.move_toward(from_him, 0.2)
-	flat = Vector2(target.x - from_him.x, target.z - from_him.z)
+	var far := target.distance_to(from_him)
 	target.y = main.house.height(target) + 0.05
-	man.face(target, 1.0)
+	main.busy = true
+	await man.turn_to(target)
 	man.act("throw")
-	await _wait(0.44)
-	rock.reparent(main.world, true)
+	main.busy = false
+	await _wait(0.35)
 	held = null
-	var from := rock.global_position
-	var arc := 0.35 + flat.length() * 0.09
+	_grip = null
+	var from := rock.position
+	var arc := 0.15 + far * 0.07
 	var fly := func(t: float) -> void:
 		rock.position = from.lerp(target, t) + Vector3(0, sin(PI * t) * arc, 0)
 		rock.rotation.x += 0.2
 	var tween := create_tween()
-	tween.tween_method(fly, 0.0, 1.0, 0.3 + flat.length() * 0.065)
+	tween.tween_method(fly, 0.0, 1.0, 0.2 + far * 0.06)
 	await tween.finished
 	_rocks.append(rock)
 	main.play("step%d" % randi_range(1, 4), -2.0, 0.55)
 	landed.emit(target)
-
-func take_wood() -> void:
-	if lit:
-		toggle_lighter()
-	man.act("pickup")
-	await _wait(0.55)
-	wood = preload("res://logs.gd").make(4, 0.55)
-	man.add_child(wood)
-	wood.position = Vector3(0, 1.08, 0.3)
-	man.carry = "_wood"
-	main.play("step2", -4.0, 0.5)
-
-func drop_wood() -> void:
-	wood.queue_free()
-	wood = null
-	man.carry = ""
 
 func toggle_lighter() -> void:
 	if man.acting() or wood != null:
@@ -163,17 +158,18 @@ func toggle_lighter() -> void:
 		_lighter.visible = false
 		_glow.visible = false
 		man.carry = ""
+		man.pose("idle", 0.6)
 		return
 	lit = true
-	man.act("take_out")
-	await _wait(0.5)
-	_lighter.visible = true
-	_lighter.get_node("Flame").visible = false
-	await _wait(0.6)
-	main.play("lighter", -2.0, 1.0)
-	_lighter.get_node("Flame").visible = true
-	_glow.visible = true
 	man.carry = "_light"
+	man.pose("idle_light", 0.9)      # the hand comes up from his side
+	_lighter.visible = true
+	_flame.visible = false
+	await _wait(0.8)
+	if lit:
+		main.play("lighter", -2.0, 1.0)
+		_flame.visible = true
+		_glow.visible = true
 
 func _wait(seconds: float) -> void:
 	await get_tree().create_timer(seconds).timeout

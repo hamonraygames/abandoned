@@ -83,11 +83,11 @@ func is_at_woodpile(point: Vector3, facing: float) -> bool:
 	var pile := Geometry2D.get_closest_point_to_segment(here, Vector2(0.35, -0.51), Vector2(1.35, -0.51))
 	var spot := at(pile.x, pile.y)
 	var ahead := Vector2(sin(facing), cos(facing))
-	return here.x < 2.1 and here.y < -0.28 and here.distance_to(pile) < 0.95 and ahead.dot(Vector2(spot.x - point.x, spot.z - point.z).normalized()) > 0.6
+	return here.x < 2.3 and here.y < -0.28 and here.distance_to(pile) < 0.95 and ahead.dot(Vector2(spot.x - point.x, spot.z - point.z).normalized()) > 0.6
 
 func is_at_bed(point: Vector3) -> bool:
 	var here := local(point)
-	return is_indoors(point) and here.x < 1.65 and here.y > 1.35 and here.y < 3.2
+	return is_indoors(point) and here.x < 1.85 and here.y > 1.35 and here.y < 3.2
 
 ## Where something thrown from `from` towards `to` ends up: short of any wall in the way.
 func stop_at_wall(from: Vector3, to: Vector3) -> Vector3:

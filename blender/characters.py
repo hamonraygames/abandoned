@@ -13,6 +13,7 @@ from mathutils.kdtree import KDTree
 
 sys.path.insert(0, str(Path(__file__).parent))
 from lib import ROOT, Builder, export, linear  # noqa: E402
+from mocap import borrow  # noqa: E402
 
 FPS = 24
 TAU = math.tau
@@ -410,95 +411,26 @@ def man():
                   (f"arm.{side}", shoulder, elbow, "chest"), (f"fore.{side}", elbow, hand, f"arm.{side}")]
     arm = rig(bones)
 
-    def walk(p):
-        sink = -0.055 + 0.022 * math.cos(2 * TAU * (p - 0.3))
-        swing = math.cos(TAU * p)           # +1 while the left foot is forward
-        out = {"hips:move": (0, 0, sink), "chest": (0.07, 0, 0.07 * swing), "head": (-0.05, 0, -0.05 * swing)}
-        for side, s, q in (("L", 1, p), ("R", -1, (p + 0.5) % 1)):
-            dy, dz = foot_path(q, 0.58, MAN_STRIDE, 0.1)
-            thigh, shin = reach(HIP, KNEE, ANKLE, (HIP[0], HIP[1] + sink), (ANKLE[0] + dy, ANKLE[1] + dz), -1)
-            toe = 0.45 * math.sin(math.pi * (q - 0.58) / 0.42) if q > 0.58 else 0.0
-            out[f"thigh.{side}"] = (thigh, 0, 0)
-            out[f"shin.{side}"] = (shin, 0, 0)
-            out[f"foot.{side}"] = (toe - thigh - shin, 0, 0)
-            out[f"arm.{side}"] = (0.3 * math.cos(TAU * q), -0.01 * s, 0)  # opposite to the leg
-            out[f"fore.{side}"] = (-0.18 + 0.12 * math.cos(TAU * q), 0, 0)
-        return out
-
-    def idle(p):
-        breath = math.sin(TAU * p * 2)
-        out = {"chest": (0.014 * breath, 0, 0), "head": (-0.01 * breath, 0, 0.14 * math.sin(TAU * p)),
-               "hips:move": (0, 0, 0.003 * breath - 0.004)}
-        for side, s in (("L", 1), ("R", -1)):
-            out[f"arm.{side}"] = (0.015 * breath, (0.02 + 0.012 * breath) * s, 0)
-            out[f"fore.{side}"] = (-0.08, 0, 0)
-        return out
-
-    def holding(pose):     # the left hand held out with the lighter
-        return lambda p: {**pose(p), "arm.L": (-0.75, 0.02, 0), "fore.L": (-1.1, 0, 0)}
-
-    def hugging(pose):     # both arms under an armful of wood
-        arms = {"arm.L": (-0.5, 0, 0), "arm.R": (-0.5, 0, 0), "fore.L": (-1.15, 0, 0), "fore.R": (-1.15, 0, 0)}
-        return lambda p: {**pose(p), **arms}
-
-    def reach_out(p):      # to push a door with the right hand
-        e = keys(p, (0, 0), (0.35, 1), (0.7, 1), (1, 0))
-        return {"arm.R": (-1.35 * e, 0, 0), "fore.R": (-0.2 * e, 0, 0), "chest": (0.14 * e, 0, 0.2 * e)}
-
-    def pickup(p):
-        e = keys(p, (0, 0), (0.45, 1), (0.6, 1), (1, 0))
-        sink, back = -0.45 * e, 0.1 * e
-        thigh, shin = reach(HIP, KNEE, ANKLE, (HIP[0] + back, HIP[1] + sink), ANKLE, -1)
-        out = {"hips:move": (0, back, sink), "chest": (0.85 * e, 0, 0), "head": (-0.35 * e, 0, 0),
-               "arm.R": (-1.1 * e, 0, 0), "fore.R": (-0.15 * e, 0, 0), "arm.L": (-0.5 * e, 0, 0)}
-        for side in ("L", "R"):
-            out.update({f"thigh.{side}": (thigh, 0, 0), f"shin.{side}": (shin, 0, 0), f"foot.{side}": (-thigh - shin, 0, 0)})
-        return out
-
-    def throw(p):          # let go at 0.55
-        return {"arm.R": (keys(p, (0, 0), (0.4, 1.4), (0.62, -1.9), (1, 0)), 0, 0),
-                "fore.R": (keys(p, (0, -0.1), (0.4, -1.5), (0.62, -0.1), (1, -0.1)), 0, 0),
-                "chest": (keys(p, (0, 0), (0.4, -0.12), (0.65, 0.3), (1, 0)), 0, keys(p, (0, 0), (0.4, -0.5), (0.65, 0.4), (1, 0)))}
-
-    def take_out(p):       # dip into the satchel, then hold it out
-        look = keys(p, (0, 0), (0.3, 1), (0.6, 1), (0.95, 0))
-        return {"arm.L": (keys(p, (0, 0), (0.35, 0.35), (0.55, 0.35), (0.92, -0.75)), 0.02, 0),
-                "fore.L": (keys(p, (0, -0.08), (0.35, -0.7), (0.55, -0.7), (0.92, -1.1)), 0, 0),
-                "head": (0.3 * look, 0, 0.35 * look), "chest": (0.1 * look, 0, -0.12 * look)}
-
-    def seated(e):         # 0 standing, 1 sitting on something knee high
-        back, sink = 0.36 * e, -0.3 * e
-        thigh, shin = reach(HIP, KNEE, ANKLE, (HIP[0] + back, HIP[1] + sink), ANKLE, -1)
-        out = {"hips:move": (0, back, sink), "chest": (0.1 * e, 0, 0),
-               "arm.L": (-0.35 * e, 0, 0), "arm.R": (-0.35 * e, 0, 0), "fore.L": (-0.5 * e, 0, 0), "fore.R": (-0.5 * e, 0, 0)}
-        for side in ("L", "R"):
-            out.update({f"thigh.{side}": (thigh, 0, 0), f"shin.{side}": (shin, 0, 0), f"foot.{side}": (-thigh - shin, 0, 0)})
-        return out
-
-    def sit_down(p):
-        out = seated(keys(p, (0, 0), (1, 1)))
-        out["chest"] = (0.1 * p + 0.45 * math.sin(math.pi * p), 0, 0)   # leans out to lower himself
-        return out
-
-    def sit(p):
-        return seated(1.0)
-
-    def sleep(p):          # only breathing
-        return {"chest": (0.03 * math.sin(TAU * p), 0, 0), "head": (0, 0, 0.3)}
-
-    animate(arm, "walk", 1.0, walk)
-    animate(arm, "idle", 5.0, idle)
-    animate(arm, "sleep", 4.0, sleep)
-    animate(arm, "sit", 4.0, sit)
-    animate(arm, "sit_down", 1.0, sit_down)
-    animate(arm, "walk_light", 1.0, holding(walk))
-    animate(arm, "idle_light", 5.0, holding(idle))
-    animate(arm, "walk_wood", 1.0, hugging(walk))
-    animate(arm, "idle_wood", 5.0, hugging(idle))
-    animate(arm, "reach", 0.9, reach_out)
-    animate(arm, "pickup", 1.1, pickup)
-    animate(arm, "throw", 0.8, throw)
-    animate(arm, "take_out", 1.2, take_out)
+    arms, left = ("arm.L", "arm.R", "fore.L", "fore.R"), ("arm.L", "fore.L")
+    wood = ("library2", "Walk_Carry_Loop", arms)
+    torch = ("library1", "Idle_Torch_Loop", left)
+    borrow(arm, {
+        "idle": ("library1", "Idle_Loop", {}),
+        "walk": ("library1", "Walk_Loop", {}),
+        "idle_wood": ("library1", "Idle_Loop", {"hold": wood}),
+        "walk_wood": ("library1", "Walk_Loop", {"hold": wood}),
+        "idle_light": ("library1", "Idle_Loop", {"hold": torch}),
+        "walk_light": ("library1", "Walk_Loop", {"hold": torch}),
+        "reach": ("library1", "Interact", {}),
+        "kneel": ("library1", "Fixing_Kneeling", {}),
+        "throw": ("library2", "OverhandThrow", {}),
+        "sit_down": ("library1", "Sitting_Enter", {}),
+        "sit": ("library1", "Sitting_Idle_Loop", {}),
+        "stand_up": ("library1", "Sitting_Exit", {}),
+        "lie_down": ("library2", "LayToIdle", {"part": (0.0, 0.4), "reverse": True}),
+        "rise": ("library2", "LayToIdle", {"part": (0.0, 0.4)}),
+        "sleep": ("library2", "LayToIdle", {"still": 0.0}),
+    }, FPS)
 
 
 # --- the dog -----------------------------------------------------------------
