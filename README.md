@@ -1,98 +1,57 @@
-# Abandoned — vertical slice
+# Abandoned
 
 > *You don't win against loneliness. You keep the fire lit.*
 
-A quiet game about rebuilding a sense of belonging out of discarded things. This
-repo is the **vertical slice**: the first five minutes, built to prove the three
-riskiest bets before any farm plot exists — textless onboarding, sound as the
-narrator, and patience as a mechanic.
-
-The full design blueprint lives in [`ABANDONED.md`](ABANDONED.md) *(add it here)*.
-
-## The slice, in one sentence
-
-You arrive in the rain. The dog barks and flees. You drag the one dry board over
-the one dry corner of the wrecked house and sit under it — and the rain **sound
-changes** while a warm light grows around you. No tutorial text.
-
-## Run it
-
-Open the folder in **Godot 4.7+** and press Play, or from the command line:
+One playable 3D scene: a man, a wrecked cabin, a guard dog, rain. Design notes in
+[`ABANDONED.md`](ABANDONED.md). Needs Godot 4.7.
 
 ```sh
-# play
-godot --path .
-
-# headless logic tests (the shelter rule, the blackboard)
-godot --headless --path . --script res://tests/run_tests.gd
-
-# render a still to eyeball it (needs a real renderer, not --headless)
-godot --path . --script res://tests/screenshot.gd -- out.png 70            # arrival
-godot --path . --script res://tests/screenshot.gd -- out.png 160 sheltered # payoff
+/Applications/Godot.app/Contents/MacOS/Godot --path .
 ```
 
-On macOS the binary is `/Applications/Godot.app/Contents/MacOS/Godot`.
-
-## Controls
-
-| Action | Key |
+| Key | Does |
 |---|---|
-| Move | WASD / arrows |
-| Pick up / place the board | E |
-| Sit / shelter at the doorway | Space |
+| WASD or arrows | Walk |
+| E | Door, rock, wood, hearth, bed: whatever is at hand |
+| Left click | Throw the rock where you click |
+| F | Lighter on or off |
+| C | Follow camera or the whole painting |
 
-Drag the board to the doorstep, then sit — the rain muffles, a warm light grows,
-and a little music starts. That is the whole beat.
+You can walk anywhere; only solid things stop you. When something hides the man, his
+outline shows through it. In its yard the dog keeps a few steps off, barking; leave the
+yard and it stops at the edge, then goes home.
+A rock landing near it makes it hang further back for a while.
 
-## Architecture — why it's built this way
+To get a fire: take wood from the porch, lay it in the hearth, take out the lighter, light it.
 
-The design pillar is *every mechanic must express loneliness or the slow repair
-of it*, and its corollary here is that **systems never read game objects to decide
-how the world feels** — they read named flags off a central blackboard. That
-indirection is what lets sound and light narrate.
+## Files
 
+| File | What it does |
+|---|---|
+| `blender/lib.py` | Camera maths, textures cut from `ref/`, mesh builder |
+| `blender/world.py` | Everything that is not a character, placed by pixel on `ref/chapter1.png` |
+| `blender/characters.py` | Man and dog: mesh, skeleton, `idle`, `walk` and (dog) `run`; painted from `ref/man.jpeg` and `ref/dog.png`; strides must match `main.gd` |
+| `main.gd` | Camera, light, weather, sound, controls, where you can walk |
+| `house.gd`, `blender/room.py` | The door, the floors, see-through walls; the furniture |
+| `dog_brain.gd` | The dog's behaviour |
+| `items.gd` | Rocks and the lighter |
+| `fire.gd`, `logs.gd` | The hearth fire and the firewood |
+| `audio/` | Sounds and their credits |
+| `actor.gd` | Walking and animation |
+| `*.gdshader` | Wind in the leaves, ground flecks, outlines, mist and colour grade, the characters' painted skins |
+
+## After editing a model
+
+```sh
+blender -b -P blender/world.py
+blender -b -P blender/characters.py
+/Applications/Godot.app/Contents/MacOS/Godot --headless --path . --import
 ```
-scripts/
-  blackboard.gd  Autoload singleton. The single source of truth. `sheltered` is
-                 DERIVED from man_seated + board_placed; everything subscribes to
-                 its `changed` signal. (Verified by tests/run_tests.gd.)
-  audio.gd       Autoload. Sound is the narrator, using REAL recorded audio
-                 (assets/audio, CC0). Exposed: rain in the open + a low weather
-                 rumble through the gap. Sheltered: the rain muffles (low-pass),
-                 the rumble drops, and an ambient piano fades in. Same weather,
-                 transformed meaning — crossfaded when `sheltered` flips.
-  art.gd         Loads and slices the crafted LPC art (character walk frames,
-                 dog poses, house pieces, tree) and generates the two purely
-                 atmospheric textures (warm glow, vignette).
-  world.gd       Builds the one location and wires the entities together. The
-                 sunny LPC art is carried to rainy dusk by a cool color-grade,
-                 the rain overlay, the doorway glow, and a vignette.
-  man.gd         Movement + the two verbs, on an LPC 4-direction walk cycle.
-  dog.gd         LPC dog. Barks from a distance, flees when approached. Seeds
-                 Circle 4: when the man settles, its resting spot drifts closer.
-  rain.gd        Hand-rolled rain so density can thin under the intact roof.
-  glow.gd        Light is the fourth character. A warm glow grows in the doorway
-                 as the man settles — the seed of the thesis image.
+
+`shot.gd` renders the painting above the scene, for comparing:
+
+```sh
+/Applications/Godot.app/Contents/MacOS/Godot --path . --script res://shot.gd -- /full/path/out.png
 ```
 
-Art is crafted LPC (CC-BY-SA) and audio is real recordings (CC0); the two purely
-atmospheric textures (glow, vignette) are generated. See `assets/CREDITS.md` for
-attribution — **required** for the CC-BY-SA art.
-
-## What's deliberately NOT here yet
-
-Per the blueprint's scope discipline, the slice stops at the first beat. Not built:
-hand-feeding the dog (the emotional midpoint), the farm/tree tending loop, the
-day/night clock, regression events, and the traveler ending. The blackboard and
-audio-bus systems are structured so those attach as new flags and subscribers
-rather than rewrites.
-
-## Next steps (in priority order)
-
-1. **Feel of the verbs.** The moment-to-moment game is dragging, hammering,
-   feeding — give the board real weight, add the nail-and-settle sound, and let
-   the hammer swing itself regress/recover with `man_ease`.
-2. **The day.** Add the missing clock: short days, 2–3 meaningful acts each,
-   daylight scarcity (not hunger) as the gentle pressure.
-3. **One full dog-trust step.** Food left out, eaten only after you walk away —
-   the first real test of patience-as-mechanic.
+The camera values in `main.gd` and `blender/lib.py` must stay the same.

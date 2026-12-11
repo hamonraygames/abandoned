@@ -5,3 +5,5 @@
 # exported builds
 /build/
 *.tmp
+# Python
+__pycache__/
