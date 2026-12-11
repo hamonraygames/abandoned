@@ -22,6 +22,8 @@ const BOUNDS := Rect2(-17, -16, 34, 27)   # as far as the woods go, (x, z)
 const MAN_RADIUS := 0.28
 const CELL := 2.0
 # the fenced yard the dog keeps to, as pixels on the reference painting
+const DIRT := [1000, 452, 1085, 478, 1170, 520, 1105, 600, 1050, 700, 975, 790, 900, 835, 790, 805,
+	725, 720, 750, 620, 800, 540, 700, 470, 600, 430, 590, 385, 690, 340, 800, 325, 850, 390, 905, 435]
 const TERRITORY := [60, 430, 200, 365, 330, 340, 520, 305, 700, 295, 855, 335, 870, 435, 980, 468,
 		1090, 492, 1230, 508, 1400, 505, 1620, 510, 1595, 700, 1500, 850, 1330, 862, 1150, 858,
 		975, 826, 850, 790, 728, 765, 520, 712, 362, 668, 240, 622, 145, 588, 60, 525]
@@ -42,14 +44,14 @@ var _pan := Vector2.ZERO     # how far it has moved across the ground (x, z)
 var _solids := {}            # grid cell -> footprints near it
 var _rain: CPUParticles3D
 var _territory: PackedVector2Array
-var _steps: Array
+var _sounds := {}
+var _dirt: PackedVector2Array   # the trodden ground, as painted by blender/world.py
 var sleeping := false
 var busy := false            # in the middle of doing something
 var _seat: Vector3           # where his hips were on the edge of the bed
 var _dark := ColorRect.new()
 var _dimming: Tween
 var _shut_in := 0.0          # 0 in the open, 1 inside with the door closed
-var _step := AudioStreamPlayer.new()
 var _materials := {}
 var _smoke: Array[Sprite3D] = []
 var _smoke_base: Vector3
@@ -79,7 +81,7 @@ func _ready() -> void:
 	fire = Fire.new(world, house.at(4.15, 3.0, 0.52), soft_dot())
 	add_child(fire)
 
-	man = Actor.new(load("res://models/man.glb"), 1.15, [["walk", 1.1, INF]])
+	man = Actor.new(load("res://models/man.glb"), 1.15, [["walk", 1.28, INF]])
 	dog = Actor.new(load("res://models/dog.glb"), 2.3, [["walk", 0.52, 1.3], ["run", 0.8, INF]])
 	world.add_child(man)
 	world.add_child(dog)
@@ -87,6 +89,7 @@ func _ready() -> void:
 	dog.turn_speed = 2.6
 	dog.on_four_legs = true
 	man.outline_when_hidden()
+	man.footfall.connect(_footstep)
 	man.brighten(1.8)   # the painting alone is too dark to read at dusk
 	man.position = ground(Vector2(884, 600))
 	man.rotation.y = PI
@@ -99,6 +102,7 @@ func _ready() -> void:
 	brain = DogBrain.new(self, dog)
 	add_child(brain)
 	items.landed.connect(brain.rock_landed)
+	items.stack_wood(house.at(1.72, -0.55, House.LEVEL + 0.07), house.yaw() - PI / 2)
 
 	_build_outline()
 	_build_weather(scenery.find_child("SmokePoint", true, false))
@@ -142,7 +146,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		# the porch and floor are higher than the ground
 		var aim := ground(event.position, House.LEVEL)
-		if items.held != null and not busy and not sleeping and not man.acting():
+		if items.held != null and not busy and not sleeping and not man.acting() and not items.fumbling:
 			items.throw(aim if house.height(aim) == House.LEVEL else ground(event.position))
 	elif event is InputEventKey and event.pressed and not event.echo:
 		match event.physical_keycode:
@@ -154,7 +158,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 ## Whatever is at hand. `busy` until he has finished doing it.
 func _use() -> void:
-	if busy or man.acting() or house.moving:
+	if busy or man.acting() or house.moving or items.fumbling:
 		return
 	var rock := items.nearest_rock() if items.held == null and items.wood == null else null
 	var action: Callable
@@ -178,82 +182,142 @@ func _use() -> void:
 		busy = false
 
 func _can_take_wood() -> bool:
-	return house.is_at_woodpile(man.position, man.rotation.y) and items.held == null and items.wood == null and not fire.laid
+	return house.is_at_woodpile(man.position, man.rotation.y) and items.held == null and items.stack != null
 
 func _wait(seconds: float) -> void:
 	await get_tree().create_timer(seconds).timeout
 
-## Goes down on one knee, does `at_the_bottom`, and gets up again.
-func _kneel(at_the_bottom: Callable) -> void:
-	man.pose("kneel", 0.55)
-	await _wait(0.8)
-	at_the_bottom.call()
-	await _wait(0.25)
+func _anywhere(_point: Vector3) -> bool:
+	return true
+
+func _kneel_down() -> void:
+	man.pose("kneel", 0.3)
+	await _wait(0.45)
+
+func _stand_up() -> void:
 	man.pose("idle" + man.carry, 0.6)
-	await _wait(0.6)
+	await _wait(0.65)
 
 func _pick_up(rock: Node3D) -> void:
-	var back := ((man.position - rock.position) * Vector3(1, 0, 1)).normalized()
-	await man.walk_to(rock.position + back * 0.45, _man_can_stand)
-	await man.turn_to(rock.position)
-	await _kneel(items.grab_rock.bind(rock))
+	var ahead := ((rock.position - man.position) * Vector3(1, 0, 1)).normalized()
+	var left := Vector3(ahead.z, 0, -ahead.x)
+	if not await man.walk_to(rock.position - ahead * 0.46 + left * 0.15, _man_can_stand):
+		return
+	await man.turn_to(man.position + ahead)
+	await _kneel_down()
+	await man.reach("R", func() -> Vector3: return rock.position + Vector3(0, 0.02, 0), 0.45)
+	if man.hand("R").distance_to(rock.position) < 0.15:
+		items.grab_rock(rock)
+	man.let_go("R", 0.7)
+	await _stand_up()
+
+## Down on one knee, and up with the wood in his arms.
+func _gather(bundle: Node3D) -> void:
+	await man.turn_to(bundle.position)
+	await _kneel_down()
+	await items.lift(bundle)
+	man.carry = "_wood"
+	await _stand_up()
+
+func _set_down(at: Vector3) -> void:
+	await _kneel_down()
+	await items.put_down(at)
+	man.carry = ""
+	await _stand_up()
 
 func _take_wood() -> void:
 	if items.lit:
-		items.toggle_lighter()
-	await man.walk_to(house.at(1.97, -0.55), _man_can_stand)
-	await man.turn_to(house.at(1.2, -0.52))
-	await _kneel(func() -> void:
-		items.grab_wood()
-		man.carry = "_wood")
+		await items.toggle_lighter()
+	var stand := items.stack.position + (house.at(1.0, 0) - house.at(0, 0)) * 0.5
+	if await man.walk_to(stand, _man_can_stand):
+		await _gather(items.stack)
 
-func _to_the_hearth() -> void:
-	await man.walk_to(house.at(4.15, 2.47), _man_can_stand)
+func _to_the_hearth(back: float) -> bool:
+	if not await man.walk_to(house.at(4.15, 3.0 - back), _man_can_stand):
+		return false
 	await man.turn_to(house.at(4.15, 3.0))
+	return true
 
 func _lay_wood() -> void:
-	await _to_the_hearth()
-	await _kneel(func() -> void:
-		items.burn_wood()
-		man.carry = ""
-		fire.lay())
+	if not await _to_the_hearth(0.52):
+		return
+	await _set_down(house.at(4.15, 3.0, House.LEVEL + 0.07))
+	items.give_up_wood()
+	fire.lay()
 
 func _light_fire() -> void:
-	await _to_the_hearth()
-	await _kneel(func() -> void:
-		play("lighter", -4.0, 0.9)
-		fire.light())
+	if not await _to_the_hearth(0.66):
+		return
+	await _kneel_down()
+	await man.reach("L", func() -> Vector3: return house.at(4.15, 2.9, House.LEVEL + 0.14), 0.6)
+	play("lighter", -4.0, 0.9)
+	fire.light()
+	await _wait(0.3)
+	man.let_go("L", 0.6)
+	await _stand_up()
 
-## With an armful he puts it down beside the door, opens it, and picks it up again.
+## He takes the handle, gets it moving and steps out of its way.
+## With an armful he sets it down first and picks it up after.
 func _push_door() -> void:
 	var inside := house.local(man.position).y > -0.15
-	await man.walk_to(house.at(2.3, 0.85) if inside else house.at(2.2, -0.66), _man_can_stand)
+	var closing: bool = house.open
+	var clear := house.at(2.55, 0.95) if inside else house.at(2.22, -0.55)
 	var armful := items.wood != null
 	if armful:
-		var here := house.local(man.position)
-		await man.turn_to(house.at(here.x + 1.0, here.y))
-		await _kneel(func() -> void:
-			items.set_wood_down()
-			man.carry = "")
-	await man.turn_to(house.at(1.72, 0.55) if house.open else house.at(2.1, 0.0))
-	man.act("reach")
-	await _wait(0.65)
-	play("door", -6.0, 0.85 if house.open else 0.95)
+		if not await man.walk_to(clear, _man_can_stand):
+			return
+		var along := house.at(1.0, 0) - house.at(0, 0)
+		await man.turn_to(man.position + along)
+		await _set_down(Vector3(man.position.x, house.height(man.position) + 0.07, man.position.z) + along * 0.5)
+
+	await _work_door(inside, closing)
+	if armful:          # whatever happened at the door, the wood is not left behind
+		await man.walk_to(clear, _man_can_stand)
+		await _gather(items.wood)
+
+func _work_door(inside: bool, closing: bool) -> void:
+	# where he stands, which way he faces, where he ends up
+	var stand := house.at(2.2, -0.5)
+	var ahead := house.at(2.2, 1.0) - stand
+	var after := stand
+	if closing:
+		stand = house.at(2.13, 0.41)
+		ahead = house.at(1.0, 0.57) - stand
+		after = house.at(2.7, 0.75) if inside else house.at(2.22, -0.55)
+	elif inside:
+		stand = house.at(2.54, 0.44)
+		ahead = house.at(2.54, -1.0) - stand
+		after = house.at(2.55, 0.95)
+	if not await man.walk_to(stand, _anywhere if closing else _man_can_stand):
+		return
+	await man.turn_to(man.position + ahead)
+	var side := "L" if items.held != null and not items.lit else "R"
+	var room_side := inside and not closing
+	await man.reach(side, house.handle.bind(room_side), 0.5)
+	play("creak" if closing else "door_open", -8.0, 0.9)
 	house.swing()
-	await _wait(1.1)
-	if armful:
-		await man.turn_to(items.wood.position)
-		await _kneel(func() -> void:
-			items.grab_wood()
-			man.carry = "_wood")
+	_release_door(side)
+	if after != stand:
+		await man.walk_to(after, _anywhere, man.position + ahead * 20.0)
+	while house.moving:
+		await get_tree().process_frame
+
+func _release_door(side: String) -> void:
+	var closing: bool = not house.open
+	await _wait(0.4)
+	man.let_go(side, 0.35)
+	if closing:
+		await _wait(0.5)
+		play("door_shut", -7.0, 0.9)      # as it meets the frame
+	else:
+		play("creak", -11.0, 0.8)
 
 ## Sits on the edge of the bed, swings his legs up, and lies back.
 func _lie_down() -> void:
 	if items.lit:
-		items.toggle_lighter()
+		await items.toggle_lighter()
 	sleeping = true
-	var anywhere := func(_point: Vector3) -> bool: return true
-	await man.walk_to(house.at(1.4, 2.1), anywhere)
+	await man.walk_to(house.at(1.4, 2.1), _anywhere)
 	await man.turn_to(house.at(3.0, 2.1))      # his back to the bed
 	man.act("sit_down")
 	await _wait(1.2)
@@ -311,6 +375,9 @@ func _load_solids() -> void:
 				_solids.get_or_add(Vector2i(x, y), []).append(line)
 
 func _mark_territory() -> void:
+	for i in range(0, DIRT.size(), 2):
+		var spot := ground(Vector2(DIRT[i], DIRT[i + 1]))
+		_dirt.append(Vector2(spot.x, spot.z))
 	var outline := PackedVector2Array()
 	for i in range(0, TERRITORY.size(), 2):
 		var point := ground(Vector2(TERRITORY[i], TERRITORY[i + 1]))
@@ -340,7 +407,7 @@ func can_stand(point: Vector3, radius: float, from := Vector3.INF) -> bool:
 	if not BOUNDS.has_point(flat):
 		return false
 	var near: Array = _solids.get(Vector2i((flat / CELL).floor()), [])
-	for line: Array in near + [house.door_line()]:
+	for line: Array in near + [house.door_line()] + (items.footprints() if items else []):
 		var gap := flat.distance_to(Geometry2D.get_closest_point_to_segment(flat, line[0], line[1]))
 		if gap >= radius + line[2]:
 			continue
@@ -558,10 +625,6 @@ func _build_sound() -> void:
 			player.bus = "Outdoors"
 		add_child(player)
 		player.play()
-	_steps = [1, 2, 3, 4].map(func(i: int) -> AudioStream: return load("res://audio/step%d.ogg" % i))
-	_step.volume_db = -10.0
-	_step.bus = "Steps"
-	add_child(_step)
 
 func _add_bus(name: String, effect: AudioEffect) -> void:
 	if AudioServer.get_bus_index(name) != -1:
@@ -584,16 +647,43 @@ func _hear(dt: float) -> void:
 	(AudioServer.get_bus_effect(AudioServer.get_bus_index("Steps"), 0) as AudioEffectReverb).wet = 0.35 * _shut_in
 
 ## A one-off sound from audio/. The dog's go through the walls like the rain does.
-func play(name: String, volume: float, pitch: float) -> void:
+func play(name: String, volume: float, pitch: float, bus := "") -> void:
 	var player := AudioStreamPlayer.new()
-	if name.begins_with("bark") or name in ["growl", "whine"]:
-		player.bus = "Outdoors"
-	player.stream = load("res://audio/%s.%s" % [name, "wav" if ResourceLoader.exists("res://audio/%s.wav" % name) else "ogg"])
+	player.bus = bus if bus else ("Outdoors" if name.begins_with("bark") or name in ["growl", "whine"] else "Master")
+	player.stream = _variants(name)
 	player.volume_db = volume
 	player.pitch_scale = pitch
 	player.finished.connect(player.queue_free)
 	add_child(player)
 	player.play()
+
+## Every take of a sound (name_1, name_2...), never the same one twice running
+## and never quite at the same pitch or loudness.
+func _variants(name: String) -> AudioStreamRandomizer:
+	if not _sounds.has(name):
+		var takes := AudioStreamRandomizer.new()
+		takes.random_pitch = 1.08
+		takes.random_volume_offset_db = 2.0
+		var i := 1
+		while ResourceLoader.exists("res://audio/%s_%d.wav" % [name, i]):
+			takes.add_stream(-1, load("res://audio/%s_%d.wav" % [name, i]))
+			i += 1
+		if i == 1:
+			takes.add_stream(-1, load("res://audio/%s.%s" % [name, "wav" if ResourceLoader.exists("res://audio/%s.wav" % name) else "ogg"]))
+		_sounds[name] = takes
+	return _sounds[name]
+
+## What is underfoot.
+func surface(point: Vector3) -> String:
+	if house.is_under_roof(point):
+		return "wood"
+	if house.height(point) > 0.0:
+		return "stone"
+	return "dirt" if Geometry2D.is_point_in_polygon(Vector2(point.x, point.z), _dirt) else "grass"
+
+func _footstep() -> void:
+	var under := surface(man.position)
+	play(under, {"wood": -9.0, "stone": -13.0, "dirt": -14.0, "grass": -11.0}[under], 1.0, "Steps")
 
 # --- movement -----------------------------------------------------------------
 
@@ -603,11 +693,8 @@ func _process(dt: float) -> void:
 		float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A)),
 		float(Input.is_physical_key_pressed(KEY_S)) - float(Input.is_physical_key_pressed(KEY_W)))
 	input = input.limit_length()
-	if not busy and not sleeping and man.move(Vector3(input.x, 0, input.y), dt, _man_can_stand):
-		_step.stream = _steps.pick_random()
-		var boards := house.height(man.position) > 0.2
-		_step.pitch_scale = randf_range(0.5, 0.6) if boards else randf_range(0.75, 0.9)
-		_step.play()
+	if not busy and not sleeping:
+		man.move(Vector3(input.x, 0, input.y), dt, _man_can_stand)
 	if not sleeping:
 		man.position.y = move_toward(man.position.y, house.height(man.position), dt * 3.0)
 	brain.think(dt)

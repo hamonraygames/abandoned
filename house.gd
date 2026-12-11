@@ -103,6 +103,10 @@ func stop_at_wall(from: Vector3, to: Vector3) -> Vector3:
 			nearest = minf(nearest, maxf(0.0, a.distance_to(hit) - 0.2) / a.distance_to(b))
 	return from.lerp(to, nearest)
 
+## The handle, on the face towards the street (as hung) or towards the room.
+func handle(room_side := false) -> Vector3:
+	return _door.global_transform * Vector3(0.62, 0.9, -0.07 if room_side else 0.07)
+
 ## Slow and heavy: it catches, gives, swings, and settles.
 func swing() -> void:
 	moving = true
@@ -113,7 +117,7 @@ func swing() -> void:
 	else:
 		tween.tween_property(_door, "rotation:y", _closed + 0.12, 0.2).set_ease(Tween.EASE_OUT)
 		tween.tween_interval(0.12)
-		tween.tween_property(_door, "rotation:y", _closed + 1.78, 0.9).set_ease(Tween.EASE_OUT)
+		tween.tween_property(_door, "rotation:y", _closed + 1.78, 1.2).set_ease(Tween.EASE_OUT)
 		tween.tween_property(_door, "rotation:y", _closed + 1.7, 0.35)
 	open = not open
 	await tween.finished

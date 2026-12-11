@@ -2,19 +2,23 @@
 
 > *You don't win against loneliness. You keep the fire lit.*
 
+[![Watch the trailer](media/thumbnail.png)](media/trailer.mp4)
+
 One playable 3D scene: a man, a wrecked cabin, a guard dog, rain and a lonely song.
 It is a mood study, not a full game. Design notes are in [`ABANDONED.md`](ABANDONED.md).
 
 ## Play
 
-Needs Godot 4.7. From the repo folder:
+Install [Godot 4.7](https://godotengine.org/download) (the standard build), then:
 
 ```sh
+git clone https://github.com/hamonraygames/abandoned.git
+cd abandoned
 godot --path .                                        # if godot is on your PATH
 /Applications/Godot.app/Contents/MacOS/Godot --path . # macOS
 ```
 
-Or open the folder in the Godot editor and press Play.
+Or open Godot, choose Import, pick this folder's `project.godot`, and press F5.
 
 | Key | Does |
 |---|---|
@@ -36,6 +40,9 @@ Or open the folder in the Godot editor and press Play.
 - **The dog** guards its yard: it keeps a few steps off, barking, stops at the edge when
   you leave, and goes home. A rock landing near it makes it keep further away for a while.
 
+Footsteps change with what is underfoot (boards, stone, dirt, grass), and no step or
+door sounds quite the same twice.
+
 You can walk anywhere; only solid things stop you. When something hides the man, his
 outline shows through it.
 
@@ -45,6 +52,7 @@ outline shows through it.
 |---|---|
 | `main.gd` | Camera, light, weather, sound, controls, what E does, where you can walk |
 | `actor.gd` | Walking, turning and animation, for both the man and the dog |
+| `arms.gd` | Aims the man's arms so a hand lands exactly on a rock, log, handle or his bag |
 | `house.gd` | The door, floor heights, see-through walls |
 | `dog_brain.gd` | The dog's behaviour |
 | `items.gd` | Rocks, the armful of wood and the lighter |

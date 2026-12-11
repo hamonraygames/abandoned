@@ -9,9 +9,14 @@ const RANGE := 7.5
 var main: Node
 var man: Node3D
 var held: Node3D             # a rock, in the right hand
-var wood: Node3D             # an armful of firewood
+var wood: Node3D             # his armful of firewood, in his arms or set down
+var stack: Node3D            # the armful still waiting on the porch
+var fumbling := false        # busy with the lighter
 var lit := false
-var _grip: Node3D            # whatever of the wood or rock his hands are on
+var _carried := false        # the wood is in his hands
+var _up := 0.0               # how far from the floor to his chest
+var _floor: Vector3
+var _floor_yaw := 0.0
 var _rocks: Array[Node3D] = []
 var _lighter := Node3D.new()
 var _flame := Sprite3D.new()
@@ -69,14 +74,18 @@ func _ready() -> void:
 	_lighter.visible = false
 	_glow.visible = false
 
-## Keeps what he holds in his hands, whatever they are doing.
+## Keeps what he holds with him, whatever he is doing.
 func _process(dt: float) -> void:
 	_clock += dt
-	if _grip == held and held != null:
+	if held != null:
 		held.global_position = man.hand("R")
-	elif _grip == wood and wood != null:
-		wood.global_position = man.hand("L").lerp(man.hand("R"), 0.5) + Vector3(0, 0.06, 0)
-		wood.rotation.y = man.rotation.y
+	if _carried:
+		var chest: Vector3 = man.on_bone("chest", Vector3(0, 1.1, 0.31))
+		var turned: float = man.rotation.y
+		if absf(angle_difference(_floor_yaw, turned)) > PI / 2:
+			turned += PI                   # the bundle has no front
+		wood.position = _floor.lerp(chest, _up)
+		wood.rotation.y = lerp_angle(_floor_yaw, turned, _up)
 	if not _lighter.visible:
 		return
 	_lighter.global_position = man.hand("L")
@@ -93,31 +102,65 @@ func nearest_rock() -> Node3D:
 			best = rock
 	return best
 
-# --- called as his hands get there ---
+# --- called once his hands can get there ---
 
 func grab_rock(rock: Node3D) -> void:
 	_rocks.erase(rock)
 	held = rock
-	_grip = rock
-	main.play("step1", -10.0, 1.5)
+	main.play("stone", -16.0, 1.5)
 
-func grab_wood() -> void:
-	if wood == null:
-		wood = preload("res://logs.gd").make(4, 0.55)
-		main.world.add_child(wood)
-	_grip = wood
-	main.play("step2", -4.0, 0.5)
+## The armful waiting at the end of the woodpile.
+func stack_wood(at: Vector3, yaw: float) -> void:
+	stack = preload("res://logs.gd").make(4, 0.55)
+	stack.position = at
+	stack.rotation.y = yaw
+	main.world.add_child(stack)
 
-## Leaves the armful on the floor where his hands are.
-func set_wood_down() -> void:
-	_grip = null
-	wood.position.y = main.house.height(wood.position) + 0.07
-	main.play("step3", -2.0, 0.5)
+## What an armful lying about takes up, like the other solids: [from, to, radius].
+func footprints() -> Array:
+	var lying: Array = [stack, null if _carried else wood]
+	var lines := []
+	for bundle in lying:
+		if bundle != null:
+			var half: Vector3 = bundle.basis.x * 0.2
+			var a: Vector3 = bundle.position - half
+			var b: Vector3 = bundle.position + half
+			lines.append([Vector2(a.x, a.z), Vector2(b.x, b.z), 0.08])
+	return lines
 
-func burn_wood() -> void:
-	_grip = null
-	wood.queue_free()
+## He is down beside it: both hands under it, then it comes up with him.
+func lift(bundle: Node3D) -> void:
+	for side: String in ["L", "R"]:
+		man.reach(side, _grip_point.bind(bundle, 1.0 if side == "L" else -1.0), 0.45)
+	await _wait(0.45)
+	wood = bundle
+	if bundle == stack:
+		stack = null
+	_floor = wood.position
+	_floor_yaw = wood.rotation.y
+	_up = 0.0
+	_carried = true
+	main.play("wood", -6.0, 0.7)
+	create_tween().set_trans(Tween.TRANS_SINE).tween_property(self, "_up", 1.0, 0.8)
+
+## Lowers it to `at` in his hands, then lets go.
+func put_down(at: Vector3) -> void:
+	_floor = at
+	_floor_yaw = man.rotation.y
+	create_tween().set_trans(Tween.TRANS_SINE).tween_property(self, "_up", 0.0, 0.8)
+	await _wait(0.85)
+	_carried = false
+	main.play("wood", -4.0, 0.55)
+	man.let_go("L", 0.45)
+	man.let_go("R", 0.45)
+
+## It stays where he put it, in the hearth, and is no longer his.
+func give_up_wood() -> void:
 	wood = null
+
+func _grip_point(bundle: Node3D, side: float) -> Vector3:
+	var same := signf(bundle.global_basis.x.dot(man.global_basis.x))
+	return bundle.global_transform * Vector3(side * (same if same != 0.0 else 1.0) * 0.2, -0.05, -0.03)
 
 func throw(at: Vector3) -> void:
 	var rock := held
@@ -136,7 +179,6 @@ func throw(at: Vector3) -> void:
 	main.busy = false
 	await _wait(0.35)
 	held = null
-	_grip = null
 	var from := rock.position
 	var arc := 0.15 + far * 0.07
 	var fly := func(t: float) -> void:
@@ -146,30 +188,31 @@ func throw(at: Vector3) -> void:
 	tween.tween_method(fly, 0.0, 1.0, 0.2 + far * 0.06)
 	await tween.finished
 	_rocks.append(rock)
-	main.play("step%d" % randi_range(1, 4), -2.0, 0.55)
+	main.play(main.surface(target), -4.0, 0.6)
 	landed.emit(target)
 
+## Into the satchel for it, and back there to put it away.
 func toggle_lighter() -> void:
-	if man.acting() or wood != null:
+	if fumbling or man.acting() or wood != null:
 		return
-	if lit:
-		lit = false
-		main.play("lighter", -6.0, 0.8)
-		_lighter.visible = false
-		_glow.visible = false
-		man.carry = ""
-		man.pose("idle", 0.6)
-		return
-	lit = true
-	man.carry = "_light"
-	man.pose("idle_light", 0.9)      # the hand comes up from his side
-	_lighter.visible = true
+	fumbling = true
+	await man.reach("L", func() -> Vector3: return man.on_bone("hips", Vector3(0.25, 1.02, -0.1)), 0.45)
+	lit = not lit
+	man.carry = "_light" if lit else ""
+	_lighter.visible = lit
 	_flame.visible = false
-	await _wait(0.8)
+	_glow.visible = false
+	if not lit:
+		main.play("lighter", -6.0, 0.8)
+	if man.standing_still():
+		man.pose("idle" + man.carry, 0.4)
+	man.let_go("L", 0.7)
+	await _wait(0.7)
 	if lit:
 		main.play("lighter", -2.0, 1.0)
 		_flame.visible = true
 		_glow.visible = true
+	fumbling = false
 
 func _wait(seconds: float) -> void:
 	await get_tree().create_timer(seconds).timeout

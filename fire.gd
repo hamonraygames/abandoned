@@ -6,7 +6,6 @@ var lit := false
 var strength := 0.0          # 0 cold, 1 burning well; the chimney smoke follows it
 var _flames := CPUParticles3D.new()
 var _glow := OmniLight3D.new()
-var _logs: Node3D = preload("res://logs.gd").make(5, 0.42)
 var _clock := 0.0
 
 func _init(world: Node3D, at: Vector3, dot: Texture2D) -> void:
@@ -45,13 +44,8 @@ func _init(world: Node3D, at: Vector3, dot: Texture2D) -> void:
 	_glow.visible = false
 	world.add_child(_glow)
 
-	_logs.position = at + Vector3(0, -0.06, 0)
-	_logs.visible = false
-	world.add_child(_logs)
-
 func lay() -> void:
 	laid = true
-	_logs.visible = true
 
 func light() -> void:
 	lit = true

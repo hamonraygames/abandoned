@@ -4,6 +4,8 @@ extends Node3D
 const ACCELERATION := 9.0
 const ONCE := ["reach", "throw", "sit_down", "stand_up", "lie_down", "rise", "bark"]
 
+signal footfall              # a foot has just landed
+
 var rest := "idle"           # what it does while standing
 var carry := ""              # added to walking and standing, e.g. "_light"
 var turn_speed := 10.0       # radians a second
@@ -16,6 +18,8 @@ var _anim: AnimationPlayer
 var _velocity := Vector3.ZERO
 var _half := 0
 var _acting := 0.0
+var _arms := preload("res://arms.gd").new()
+var _arm_tweens := {}
 
 func _init(model: PackedScene, speed: float, gaits: Array) -> void:
 	_speed = speed
@@ -25,6 +29,8 @@ func _init(model: PackedScene, speed: float, gaits: Array) -> void:
 	_blend_paintings(body)
 	skeleton = body.find_children("*", "Skeleton3D", true, false)[0]
 	_anim = body.find_children("*", "AnimationPlayer", true, false)[0]
+	if skeleton.find_bone("fore.L") != -1:
+		skeleton.add_child(_arms)
 	for name in _anim.get_animation_list():
 		_anim.get_animation(name).loop_mode = Animation.LOOP_NONE if name in ONCE else Animation.LOOP_LINEAR
 
@@ -69,36 +75,71 @@ func act(name: String) -> void:
 func acting() -> bool:
 	return _acting > 0.0
 
-## Where a hand ("L" or "R") or the hips are in the world right now.
+## Where a hand ("L" or "R") is in the world right now.
 func hand(side: String) -> Vector3:
-	return skeleton.global_transform * (skeleton.get_bone_global_pose(skeleton.find_bone("fore." + side)) * Vector3(0, 0.33, 0))
+	return _arms.hand[side]
 
 func hips() -> Vector3:
-	return skeleton.global_transform * skeleton.get_bone_global_pose(skeleton.find_bone("hips")).origin
+	return on_bone("hips", skeleton.get_bone_global_rest(skeleton.find_bone("hips")).origin)
 
-## Walks there on its own, as far as it can.
-func walk_to(spot: Vector3, can_stand: Callable) -> void:
+## A point fixed to a bone, given where it is on the standing model.
+func on_bone(bone: String, at_rest: Vector3) -> Vector3:
+	var i := skeleton.find_bone(bone)
+	return skeleton.global_transform * (skeleton.get_bone_global_pose(i) * skeleton.get_bone_global_rest(i).affine_inverse() * at_rest)
+
+## Brings a hand onto `to` (a Callable giving a world point) and keeps it there until let_go().
+func reach(side: String, to: Callable, seconds: float) -> void:
+	_arms.target[side] = to
+	_ease_arm(side, 1.0, seconds)
+	await get_tree().create_timer(seconds).timeout
+
+func let_go(side: String, seconds: float) -> void:
+	_ease_arm(side, 0.0, seconds)
+
+func _ease_arm(side: String, to: float, seconds: float) -> void:
+	if _arm_tweens.has(side):
+		_arm_tweens[side].kill()
+	var tween := create_tween().set_trans(Tween.TRANS_SINE)
+	tween.tween_method(func(w: float) -> void: _arms.weight[side] = w, _arms.weight[side], to, seconds)
+	_arm_tweens[side] = tween
+
+func standing_still() -> bool:
+	return _velocity == Vector3.ZERO
+
+## Walks there on its own. With `look` it keeps facing that way, even backwards.
+## False if something stopped it well short.
+func walk_to(spot: Vector3, can_stand: Callable, look := Vector3.INF) -> bool:
 	var blocked := 0
+	var walked := false
 	while blocked < 15:
 		var to := (spot - position) * Vector3(1, 0, 1)
 		if to.length() < 0.07:
 			break
 		var before := position
 		_acting = 0.0
-		move(to.normalized() * clampf(to.length() * 2.5, 0.4, 1.0), get_process_delta_time(), can_stand)
+		move(to.normalized() * clampf(to.length() * 2.5, 0.4, 1.0), get_process_delta_time(), can_stand, look)
+		walked = true
 		blocked = blocked + 1 if position.distance_to(before) < 0.001 else 0
 		await get_tree().process_frame
-	_velocity = Vector3.ZERO
-	pose("idle" + carry, 0.25)
+	if walked:
+		await _settle()
+	return Vector2(spot.x - position.x, spot.z - position.z).length() < 0.25
 
 ## Turns on its feet to face a point.
 func turn_to(point: Vector3) -> void:
 	var want := atan2(point.x - position.x, point.z - position.z)
+	if absf(angle_difference(rotation.y, want)) <= 0.02:
+		return
 	while absf(angle_difference(rotation.y, want)) > 0.02:
 		rotation.y = rotate_toward(rotation.y, want, 4.5 * get_process_delta_time())
 		_anim.play("walk" + carry, 0.2, 0.7)
 		await get_tree().process_frame
-	pose("idle" + carry, 0.25)
+	await _settle()
+
+## Comes to rest, so the next crossfade starts from a standing pose.
+func _settle() -> void:
+	pose("idle" + carry, 0.2)
+	await get_tree().create_timer(0.2).timeout
 
 func face(point: Vector3, dt: float) -> void:
 	var to := point - position
@@ -157,6 +198,8 @@ func _animate(distance: float, dt: float, backwards: bool) -> bool:
 	var half := int(_anim.current_animation_position / cycle * 2.0)
 	var landed := half != _half
 	_half = half
+	if landed:
+		footfall.emit()
 	return landed
 
 static func _blend_paintings(body: Node) -> void:
