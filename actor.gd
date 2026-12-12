@@ -2,7 +2,7 @@ extends Node3D
 ## A rigged character facing +Z, with "idle", one or more gaits and one-off actions.
 
 const ACCELERATION := 9.0
-const ONCE := ["reach", "throw", "sit_down", "stand_up", "lie_down", "rise", "bark"]
+const ONCE := ["reach", "pull", "throw", "sit_down", "stand_up", "lie_down", "rise", "bark"]
 
 signal footfall              # a foot has just landed
 
@@ -46,6 +46,16 @@ func brighten(lift: float) -> void:
 		if blended:
 			blended.set_shader_parameter("lift", lift)
 
+## A one-pixel light edge, so the figure stands out from the ground.
+func rim() -> void:
+	var edge := ShaderMaterial.new()
+	edge.shader = preload("res://actor_rim.gdshader")
+	for mesh: MeshInstance3D in find_children("*", "MeshInstance3D", true, false):
+		if mesh.material_overlay:
+			(mesh.material_overlay.next_pass as Material).next_pass = edge
+		else:
+			mesh.material_overlay = edge
+
 ## Shows his shape as a thin line through whatever hides him.
 func outline_when_hidden() -> void:
 	var mask := ShaderMaterial.new()
@@ -78,6 +88,13 @@ func acting() -> bool:
 ## Where a hand ("L" or "R") is in the world right now.
 func hand(side: String) -> Vector3:
 	return _arms.hand[side]
+
+func lean_in(on: bool) -> void:
+	_arms.lean = on
+
+## Where a hand would be if the clip alone moved it.
+func animated_hand(side: String) -> Vector3:
+	return _arms.animated[side]
 
 func hips() -> Vector3:
 	return on_bone("hips", skeleton.get_bone_global_rest(skeleton.find_bone("hips")).origin)

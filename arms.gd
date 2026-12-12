@@ -5,16 +5,20 @@ const HAND := Vector3(0, 0.33, 0)      # along the forearm bone
 const SIDES := {"L": 1.0, "R": -1.0}
 
 var target := {}                        # side -> Callable giving a world point
+var lean := true                         # false keeps the body as animated
 var weight := {"L": 0.0, "R": 0.0}      # 0 as animated, 1 on the target
 var hand := {"L": Vector3.ZERO, "R": Vector3.ZERO}   # where they ended up, in the world
+var animated := {"L": Vector3.ZERO, "R": Vector3.ZERO}   # where the clip alone puts them
 
 func _process_modification_with_delta(_delta: float) -> void:
 	var s := get_skeleton()
 	var aims := {}
 	for side: String in SIDES:
+		animated[side] = s.global_transform * (s.get_bone_global_pose(s.find_bone("fore." + side)) * HAND)
 		if weight[side] > 0.0:
 			aims[side] = s.global_transform.affine_inverse() * (target[side].call() as Vector3)
-	_lean(s, aims)
+	if lean:
+		_lean(s, aims)
 	for side: String in aims:
 		_aim(s, side, aims[side])
 	for side: String in SIDES:

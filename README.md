@@ -35,6 +35,10 @@ Or open Godot, choose Import, pick this folder's `project.godot`, and press F5.
 - **Light the fire.** Face the wood on the porch and take an armful, carry it to the
   hearth at the back right, lay it, take out the lighter and light it. The chimney only
   smokes once the fire is burning. With his arms full he sets the wood down to use the door.
+- **Chop wood.** Take the axe from the block by the woodpile. Then any tree can be cut:
+  E to chop it down (it falls away from you), E again to trim the branches, E again to
+  cut it into logs. Carry the logs to the pile in front of the house, or lay them in the
+  hearth. A felled tree stays felled, even after you quit.
 - **Sleep** in the bed at the back left. E again to get up.
 - **Throw rocks.** Pick one up and click where it should land.
 - **The dog** guards its yard: it keeps a few steps off, barking, stops at the edge when
@@ -56,7 +60,8 @@ outline shows through it.
 | `house.gd` | The door, floor heights, see-through walls |
 | `dog_brain.gd` | The dog's behaviour |
 | `items.gd` | Rocks, the armful of wood and the lighter |
-| `fire.gd`, `logs.gd` | The hearth fire and the firewood |
+| `chopping.gd` | The axe, felling, trimming, cutting into logs, the log pile, and what is saved |
+| `fire.gd`, `logs.gd` | The hearth fire and the firewood, the axe and the chopping block |
 | `*.gdshader` | Wind in the leaves, ground flecks, outlines, mist and colour grade, painted skins |
 | `blender/world.py`, `blender/room.py` | Everything that is not a character, placed by pixel on `ref/chapter1.png`; writes `models/solids.json`, what you cannot walk through |
 | `blender/characters.py` | Man and dog: mesh, skeleton, paint from `ref/man.jpeg` and `ref/dog.png`, the dog's animations |

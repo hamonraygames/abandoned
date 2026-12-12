@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import bpy
-from mathutils import Vector, noise
+from mathutils import Matrix, Vector, noise
 
 sys.path.insert(0, str(Path(__file__).parent))
 from lib import ROOT, Builder, export, ground, height, material, on_plane, pixel, shade  # noqa: E402
@@ -27,12 +27,32 @@ def into(parts):
     yield
     b.parts = before
 
+trees = []      # every tree is its own object, so it can be chopped down
 solids = []     # footprints you cannot walk through, as [x, z, x, z, radius] in Godot
 
 
 def solid(a, c=None, radius=0.1):
     p, q = b.frame @ Vector(a), b.frame @ Vector(a if c is None else c)
     solids.append([round(v, 3) for v in (p.x, -p.y, q.x, -q.y, radius * b.frame.to_scale().x)])
+
+
+CUT = 0.7       # metres up the trunk where it is cut; the stump stays below
+PALE = (232, 200, 150)
+
+
+def plant(stump, trunk, crown, foot, kind, tall, radius):
+    """Makes one tree's meshes, with their origin at its foot (the trunk and crown at the cut).
+    trees.json says where each stands."""
+    before, index = b.parts, len(trees)
+    hinge = foot + Vector((0, 0, CUT))
+    for group, name, origin in ((stump, "stump", foot), (trunk, "trunk", hinge), (crown, "crown", hinge)):
+        b.parts = group
+        for obj in b.finish(f"Tree_{index}_{name}_"):
+            obj.data.transform(Matrix.Translation(-origin))
+            obj.location = origin
+    b.parts = before
+    trees.append({"kind": kind, "x": round(foot.x, 3), "z": round(-foot.y, 3), "tall": round(tall, 2),
+                  "radius": round(radius, 3)})
 
 
 DIRT = [(1000, 452), (1085, 478), (1170, 520), (1105, 600), (1050, 700), (975, 790), (900, 835),
@@ -155,28 +175,49 @@ def vegetation():
                    (rnd(.18, .38), rnd(.18, .32), rnd(.12, .22)), shade((142, 144, 158), 0.15))
 
 
+PINE = [(0, 0.36), (0.4, 0.2), (1.6, 0.15), (5.65, 0.02)]     # height, radius of the trunk
+
+
+def pine_radius(z):
+    for (z0, r0), (z1, r1) in zip(PINE, PINE[1:]):
+        if z <= z1:
+            return r0 + (r1 - r0) * (z - z0) / (z1 - z0)
+    return PINE[-1][1]
+
+
 def pine(foot, tall, detail=1.0):
     green = random.choice([(196, 224, 232), (214, 240, 222), (180, 206, 232)])
-    with b.at(foot, rnd(0, 6.3), tall / 6.2):
-        solid((0, 0, 0), radius=0.25)
-        b.tube("bark", [(0, 0, 0), (0, 0, 0.4), (0, 0, 1.6), (0, 0, 5.65)], [0.36, 0.2, 0.15, 0.02], sides=7)
-        if detail >= 1:
-            for i in range(6):
-                a = i * math.tau / 6
-                b.tube("bark", [(0, 0, 0.35), (math.cos(a) * 0.4, math.sin(a) * 0.4, 0.08),
-                                (math.cos(a) * 0.7, math.sin(a) * 0.7, 0)], [0.13, 0.08, 0.02], sides=5)
-        tiers = int(15 * detail)
-        for tier in range(tiers):
-            t = tier / (tiers - 1)
-            length, branches = 1.3 * (1 - t) + 0.28, int((9 if t < 0.7 else 6) * detail)
-            for i in range(branches):
-                a = (i + random.random() * 0.6) * math.tau / branches + tier * 0.7
-                out = Vector((math.cos(a), math.sin(a), 0))
-                side = Vector((-out.y, out.x, 0)) * length * 0.45 / detail
-                root = Vector((0, 0, 1.55 + t * 4.1 + rnd(-0.1, 0.1)))
-                tip = root + out * length * rnd(0.85, 1.12) + Vector((0, 0, -length * 0.4))
-                b.add("needles", [root - side, tip - side, tip + side, root + side], [(0, 1, 2, 3)],
-                      [[(1, 0), (0, 0), (0, 1), (1, 1)]], shade(green, 0.1))
+    stump, trunk, crown = {}, {}, {}
+    scale = tall / 6.2
+    cut = CUT / scale
+    below = [z for z, _ in PINE if z < cut] + [cut]
+    above = [cut] + [z for z, _ in PINE if z > cut]
+    with b.at(foot, rnd(0, 6.3), scale):
+        with into(stump):
+            b.tube("bark", [(0, 0, z) for z in below], [pine_radius(z) for z in below], sides=7,
+                   caps=(False, True), cap_colour=PALE)
+            if detail >= 1:
+                for i in range(6):
+                    a = i * math.tau / 6
+                    b.tube("bark", [(0, 0, 0.35), (math.cos(a) * 0.4, math.sin(a) * 0.4, 0.08),
+                                    (math.cos(a) * 0.7, math.sin(a) * 0.7, 0)], [0.13, 0.08, 0.02], sides=5)
+        with into(trunk), b.at((0, 0, cut)):
+            b.tube("bark", [(0, 0, z - cut) for z in above], [pine_radius(z) for z in above], sides=7,
+                   caps=(True, False), cap_colour=PALE)
+        with into(crown), b.at((0, 0, cut)):
+            tiers = int(15 * detail)
+            for tier in range(tiers):
+                t = tier / (tiers - 1)
+                length, branches = 1.3 * (1 - t) + 0.28, int((9 if t < 0.7 else 6) * detail)
+                for i in range(branches):
+                    a = (i + random.random() * 0.6) * math.tau / branches + tier * 0.7
+                    out = Vector((math.cos(a), math.sin(a), 0))
+                    side = Vector((-out.y, out.x, 0)) * length * 0.45 / detail
+                    root = Vector((0, 0, 1.55 - cut + t * 4.1 + rnd(-0.1, 0.1)))
+                    tip = root + out * length * rnd(0.85, 1.12) + Vector((0, 0, -length * 0.4))
+                    b.add("needles", [root - side, tip - side, tip + side, root + side], [(0, 1, 2, 3)],
+                          [[(1, 0), (0, 0), (0, 1), (1, 1)]], shade(green, 0.1))
+    plant(stump, trunk, crown, foot, "pine", tall, 0.36 * scale)
 
 
 def forest():
@@ -226,21 +267,26 @@ def surroundings():
 def fruit_tree():
     foot = ground(440, 468)
     y = foot.y
-    solid(foot, radius=0.62)
+    stump, trunk_parts, crown = {}, {}, {}
 
     def p(px, py, dy=0.0):
         return on_plane(px, py, y + dy)
 
     wood = (200, 175, 170)
-    trunk = [foot - Vector((0, 0, 0.1)), p(436, 430), p(428, 375), p(425, 320), p(430, 270)]
-    b.tube("bark", trunk, [0.62, 0.43, 0.36, 0.34, 0.27], wood, 11, 0.12)
-    for offset in (-0.2, 0.2):  # twisted ridges up the trunk
-        b.tube("bark", [t + Vector((offset * math.cos(i * 1.3), -0.22 + offset * math.sin(i), 0))
-                        for i, t in enumerate(trunk)], [0.26, 0.19, 0.15, 0.13, 0.08], shade(wood), 6, 0.2)
-    for px, py in [(365, 482), (392, 495), (455, 498), (505, 488), (535, 476), (380, 450), (500, 452)]:
-        tip = ground(px, py)
-        b.tube("bark", [foot + Vector((0, 0, 0.55)), foot.lerp(tip, 0.45) + Vector((0, 0, 0.18)), tip],
-               [0.34, 0.2, 0.05], wood, 7, 0.15)
+    cut = foot + Vector((0, 0, CUT))
+    trunk = [cut, p(436, 430), p(428, 375), p(425, 320), p(430, 270)]
+    with into(stump):
+        b.tube("bark", [foot - Vector((0, 0, 0.1)), cut], [0.62, 0.58], wood, 11, 0.12, caps=(False, True),
+               cap_colour=PALE)
+        for px, py in [(365, 482), (392, 495), (455, 498), (505, 488), (535, 476), (380, 450), (500, 452)]:
+            tip = ground(px, py)
+            b.tube("bark", [foot + Vector((0, 0, 0.55)), foot.lerp(tip, 0.45) + Vector((0, 0, 0.18)), tip],
+                   [0.34, 0.2, 0.05], wood, 7, 0.15)
+    with into(trunk_parts):
+        b.tube("bark", trunk, [0.58, 0.43, 0.36, 0.34, 0.27], wood, 11, 0.12, caps=(True, False), cap_colour=PALE)
+        for offset in (-0.2, 0.2):  # twisted ridges up the trunk
+            b.tube("bark", [t + Vector((offset * math.cos(i * 1.3), -0.22 + offset * math.sin(i), 0))
+                            for i, t in enumerate(trunk)], [0.26, 0.19, 0.15, 0.13, 0.08], shade(wood), 6, 0.2)
 
     clumps = [(385, 55, 105), (275, 105, 100), (190, 165, 68), (485, 80, 108), (585, 140, 88),
               (625, 200, 55), (360, 150, 118), (470, 190, 95), (255, 215, 68), (300, 38, 75),
@@ -248,7 +294,10 @@ def fruit_tree():
     for px, py, _ in clumps:
         end = p(px, py, rnd(-0.5, 0.6))
         start = trunk[3] if px < 430 else trunk[4]
-        b.tube("bark", [start, start.lerp(end, 0.5) + Vector((0, 0, 0.25)), end], [0.2, 0.1, 0.03], wood, 6, 0.1)
+        with into(crown):
+            b.tube("bark", [start, start.lerp(end, 0.5) + Vector((0, 0, 0.25)), end], [0.2, 0.1, 0.03], wood, 6, 0.1)
+    wrap = into(crown)
+    wrap.__enter__()
     for px, py, r in clumps:
         radius = abs(p(px + r, py).x - p(px, py).x)
         depth = rnd(-0.55, 0.55)
@@ -267,6 +316,8 @@ def fruit_tree():
             leaf(centre + d * radius, rnd(0.27, 0.4), colour)
             if random.random() < 0.025:
                 b.rock(centre + d * radius * 1.05, (0.11, 0.11, 0.12), (210, 92, 42), "paint")
+    wrap.__exit__(None, None, None)
+    plant(stump, trunk_parts, crown, foot, "oak", 5.0, 0.62)
 
 
 # --- man-made ----------------------------------------------------------------
@@ -661,3 +712,4 @@ for prefix, parts in (("Fade", fading), ("Roof", roofing), ("Room", indoors)):
     b.finish(prefix)
 export("world")
 (ROOT / "models" / "solids.json").write_text(json.dumps(solids))
+(ROOT / "models" / "trees.json").write_text(json.dumps(trees))

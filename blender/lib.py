@@ -185,7 +185,7 @@ class Builder:
         with self.at(at, yaw, 1.0, pitch, roll):
             self.add(mat, verts, BOX_FACES, uvs, colour)
 
-    def tube(self, mat, points, radii, colour=WHITE, sides=8, rough=0.0):
+    def tube(self, mat, points, radii, colour=WHITE, sides=8, rough=0.0, caps=(True, True), cap_colour=None):
         points = [Vector(p) for p in points]
         verts, faces, uvs = [], [], []
         for i, (p, r) in enumerate(zip(points, radii)):
@@ -202,10 +202,13 @@ class Builder:
                 faces.append((i * sides + s, i * sides + t, (i + 1) * sides + t, (i + 1) * sides + s))
                 u0, u1 = s / sides * 2, (s + 1) / sides * 2
                 uvs.append([(u0, i), (u1, i), (u1, i + 1), (u0, i + 1)])
-        for cap in (range(sides - 1, -1, -1), range(len(verts) - sides, len(verts))):
-            faces.append(tuple(cap))
-            uvs.append([(0.5 + 0.5 * math.cos(k * math.tau / sides), 0.5 + 0.5 * math.sin(k * math.tau / sides)) for k in cap])
         self.add(mat, verts, faces, uvs, colour)
+        for cap, on in ((range(sides - 1, -1, -1), caps[0]), (range(len(verts) - sides, len(verts)), caps[1])):
+            if on:
+                ring = [verts[i] for i in cap]
+                self.add(mat, ring, [tuple(range(sides))],
+                         [[(0.5 + 0.5 * math.cos(k * math.tau / sides), 0.5 + 0.5 * math.sin(k * math.tau / sides))
+                           for k in range(sides)]], cap_colour or colour)
 
     def card(self, mat, centre, right, up, colour=WHITE):
         c, r, u = Vector(centre), Vector(right) / 2, Vector(up) / 2

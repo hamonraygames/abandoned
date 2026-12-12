@@ -1,6 +1,6 @@
 shader_type spatial;
 
-uniform sampler2D sheet : source_color, filter_linear_mipmap;
+uniform sampler2D sheet : source_color, filter_nearest_mipmap;
 uniform float lift = 1.0;
 
 varying float side;

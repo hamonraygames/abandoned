@@ -6,12 +6,13 @@ const House := preload("res://house.gd")
 const DogBrain := preload("res://dog_brain.gd")
 const Items := preload("res://items.gd")
 const Fire := preload("res://fire.gd")
+const Chopping := preload("res://chopping.gd")
 
 const SIZE := Vector2i(1670, 941)
 const PITCH := 32.0
 const FOV := 24.0
 const DISTANCE := 26.3
-const SHRINK := 2
+const SHRINK := 3
 const ROCKS := [800, 640, 930, 560, 760, 480, 1000, 735, 640, 590, 1130, 545, 420, 560, 860, 760]  # pixels
 const FOLLOW_FOV := 19.0
 const ROOM_FOV := 14.0
@@ -47,6 +48,8 @@ var _territory: PackedVector2Array
 var _sounds := {}
 var _dirt: PackedVector2Array   # the trodden ground, as painted by blender/world.py
 var sleeping := false
+var chopping: Node
+var shake := 0.0             # the camera is jolted, fading away
 var busy := false            # in the middle of doing something
 var _seat: Vector3           # where his hips were on the edge of the bed
 var _dark := ColorRect.new()
@@ -90,7 +93,16 @@ func _ready() -> void:
 	dog.on_four_legs = true
 	man.outline_when_hidden()
 	man.footfall.connect(_footstep)
-	man.brighten(1.8)   # the painting alone is too dark to read at dusk
+	man.brighten(2.0)   # the painting alone is too dark to read at dusk
+	dog.brighten(1.3)
+	man.rim()
+	dog.rim()
+	var glow := OmniLight3D.new()
+	glow.light_color = Color(1.0, 0.85, 0.6)
+	glow.light_energy = 0.35
+	glow.omni_range = 3.5
+	glow.position.y = 1.5
+	man.add_child(glow)
 	man.position = ground(Vector2(884, 600))
 	man.rotation.y = PI
 	dog.position = ground(Vector2(690, 512))
@@ -103,6 +115,10 @@ func _ready() -> void:
 	add_child(brain)
 	items.landed.connect(brain.rock_landed)
 	items.stack_wood(house.at(1.72, -0.55, House.LEVEL + 0.07), house.yaw() - PI / 2)
+
+	chopping = Chopping.new(self)
+	chopping.setup(scenery, ground(Vector2(1010, 625)))
+	add_child(chopping)
 
 	_build_outline()
 	_build_weather(scenery.find_child("SmokePoint", true, false))
@@ -139,7 +155,8 @@ func _move_camera(dt: float) -> void:
 	var ease := 1.0 - exp(-2.5 * dt)
 	_pan = _pan.lerp(want, ease)
 	camera.fov = lerpf(camera.fov, fov, ease)
-	camera.position = _home + Vector3(_pan.x, 0, _pan.y)
+	camera.position = _home + Vector3(_pan.x, 0, _pan.y) + Vector3(randf_range(-1, 1), randf_range(-1, 1), 0) * shake
+	shake = move_toward(shake, 0.0, dt * 0.15)
 	_rain.position = Vector3(_pan.x, 12, _pan.y - 2)
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -174,6 +191,8 @@ func _use() -> void:
 		action = _light_fire
 	elif house.is_at_bed(man.position) and items.wood == null:
 		action = _lie_down
+	elif chopping.action().is_valid():
+		action = chopping.action()
 	elif rock != null:
 		action = _pick_up.bind(rock)
 	if action.is_valid():
@@ -182,7 +201,7 @@ func _use() -> void:
 		busy = false
 
 func _can_take_wood() -> bool:
-	return house.is_at_woodpile(man.position, man.rotation.y) and items.held == null and items.stack != null
+	return house.is_at_woodpile(man.position, man.rotation.y) and items.held == null and items.wood == null and items.stack != null
 
 func _wait(seconds: float) -> void:
 	await get_tree().create_timer(seconds).timeout
@@ -367,12 +386,26 @@ func _dim(to: float, seconds: float, delay := 0.0) -> void:
 
 func _load_solids() -> void:
 	for s: Array in JSON.parse_string(FileAccess.get_file_as_string("res://models/solids.json")):
-		var line := [Vector2(s[0], s[1]), Vector2(s[2], s[3]), s[4]]
-		var low: Vector2 = (line[0].min(line[1]) - Vector2.ONE * (line[2] + 0.5)) / CELL
-		var high: Vector2 = (line[0].max(line[1]) + Vector2.ONE * (line[2] + 0.5)) / CELL
-		for x in range(floori(low.x), floori(high.x) + 1):
-			for y in range(floori(low.y), floori(high.y) + 1):
-				_solids.get_or_add(Vector2i(x, y), []).append(line)
+		add_solid(Vector2(s[0], s[1]), Vector2(s[2], s[3]), s[4])
+
+func add_solid(from: Vector2, to: Vector2, radius: float) -> Array:
+	var line := [from, to, radius]
+	for cell in _solid_cells(line):
+		_solids.get_or_add(cell, []).append(line)
+	return line
+
+func remove_solid(line: Array) -> void:
+	for cell in _solid_cells(line):
+		_solids[cell].erase(line)
+
+func _solid_cells(line: Array) -> Array[Vector2i]:
+	var low: Vector2 = (line[0].min(line[1]) - Vector2.ONE * (line[2] + 0.5)) / CELL
+	var high: Vector2 = (line[0].max(line[1]) + Vector2.ONE * (line[2] + 0.5)) / CELL
+	var cells: Array[Vector2i] = []
+	for x in range(floori(low.x), floori(high.x) + 1):
+		for y in range(floori(low.y), floori(high.y) + 1):
+			cells.append(Vector2i(x, y))
+	return cells
 
 func _mark_territory() -> void:
 	for i in range(0, DIRT.size(), 2):
@@ -445,12 +478,12 @@ func _build_light() -> void:
 	env.background_color = FOG
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color(0.52, 0.59, 0.86)
-	env.ambient_light_energy = 0.76
+	env.ambient_light_energy = 0.88
 	env.fog_enabled = true
 	env.fog_mode = Environment.FOG_MODE_DEPTH
 	env.fog_light_color = FOG
 	env.fog_depth_begin = DISTANCE - 1.0
-	env.fog_depth_end = DISTANCE + 21.0
+	env.fog_depth_end = DISTANCE + 32.0
 	env.ssao_enabled = true
 	env.ssao_radius = 0.9
 	env.ssao_intensity = 2.0
@@ -491,6 +524,7 @@ func _material(source: BaseMaterial3D) -> Material:
 		var foliage := ShaderMaterial.new()
 		foliage.shader = load("res://foliage.gdshader")
 		foliage.set_shader_parameter("picture", source.albedo_texture)
+		foliage.set_shader_parameter("variety", 1.0 if name == "needles" else 0.0)
 		foliage.set_shader_parameter("sway", {"leaf": 0.035, "grass": 0.05, "needles": 0.02}[name])
 		result = foliage
 	elif name == "ground":
@@ -527,6 +561,7 @@ func _build_post() -> void:
 	_mist.size = SIZE
 	var material := ShaderMaterial.new()
 	material.shader = load("res://fog.gdshader")
+	material.set_shader_parameter("grid", Vector2(SIZE / SHRINK))
 	_mist.material = material
 	_mist.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_mist)
@@ -719,6 +754,8 @@ func _what_can_he_do() -> String:
 		return "E   light the fire" if items.lit else "F   you need a flame"
 	if house.is_at_bed(man.position) and items.wood == null:
 		return "E   sleep"
+	if chopping.hint() != "":
+		return chopping.hint()
 	if items.held != null:
 		return "click   throw the rock"
 	if items.nearest_rock() != null:

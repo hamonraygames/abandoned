@@ -15,6 +15,6 @@ void fragment() {
 	// square "painted" flecks over the colours baked into the mesh
 	float fine = hash(floor(world.xz * 17.0));
 	float broad = hash(floor(world.xz * 6.5 + 40.0));
-	ALBEDO = COLOR.rgb * (0.78 + 0.34 * fine) * (0.86 + 0.28 * broad);
+	ALBEDO = COLOR.rgb * (0.97 + 0.06 * fine) * (0.97 + 0.06 * broad);
 	ROUGHNESS = 1.0;
 }

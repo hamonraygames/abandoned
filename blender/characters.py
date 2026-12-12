@@ -424,6 +424,8 @@ def man():
         "reach": ("library1", "Interact", {}),
         "kneel": ("library1", "Fixing_Kneeling", {}),
         "throw": ("library2", "OverhandThrow", {}),
+        "chop": ("library2", "TreeChopping_Loop", {}),
+        "pull": ("library1", "PickUp_Table", {}),
         "sit_down": ("library1", "Sitting_Enter", {}),
         "sit": ("library1", "Sitting_Idle_Loop", {}),
         "stand_up": ("library1", "Sitting_Exit", {}),

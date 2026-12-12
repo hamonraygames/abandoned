@@ -120,6 +120,24 @@ No dialogue, possibly no text at all. The world's emotional state lives in layer
 - Fewer things on screen, stronger palette
 - References: *Eastward* (2.5D depth), *A Short Hike* (low detail + palette + audio)
 
+### Animation must be genuine
+Every action is played from real captured motion (the Quaternius libraries), never a stand-in pose or a tween that only looks like it.
+
+- What he holds follows his actual hand through the clip. A blow lands when the captured swing reaches its low point, so the sound, chips and notch fall on the real contact, not on a timer.
+- Things that fall obey weight: a felled tree is a rod hinged at its foot. It creaks, leans slowly, gathers speed, lands and bounces, so a tall tree takes longer than a short one and always falls away from him.
+- A new action needs a matching clip first. If the library has none, change the action rather than fake it.
+
+### Wood
+Every tree in the woods can be cut, and it stays cut, even after quitting. Nothing grows back.
+
+1. Take the axe from the block by the woodpile (E).
+2. Chop a tree. A thicker trunk takes more blows, a notch grows on his side, and it falls away from him.
+3. Trim it: he walks the length of the trunk, taking the branches and needles off in stages.
+4. Cut the trunk into logs, one blow sequence per cut. Each log drops to the ground.
+5. Carry up to three logs at a time. Stack them in front of the house, or lay them on the hearth as fuel.
+
+The pile is the stock for later building.
+
 ### Light is the fourth character
 Build the lighting system early — it is the vibe engine. Long shadows from the old tree at dusk. The first repaired window glowing from inside while you walk back from the field.
 
