@@ -10,3 +10,4 @@ All CC0.
 - `growl.ogg`: https://opengameart.org/content/dog-growl
 - `door_open_*.wav`, `door_shut_*.wav`, `creak_*.wav`: "50 RPG sound effects" by Kenney, https://opengameart.org/content/50-rpg-sound-effects
 - `lighter.wav`: https://opengameart.org/content/zippo-click-sound
+- `chop_*.wav`, `crack_*.wav`, `thud_*.wav`, `leaves_*.wav`: synthesised for this project, no outside source.

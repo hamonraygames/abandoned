@@ -2,13 +2,13 @@
 
 importer="wav"
 type="AudioStreamWAV"
-uid="uid://bnkhjrq8ly75n"
-path="res://.godot/imported/bark3.wav-0e411e195d325b0405b9d6c59e7195b9.sample"
+uid="uid://d3pmukkhewee"
+path="res://.godot/imported/bark_2.wav-771c8e6d6bae8ac86f061909dbf35131.sample"
 
 [deps]
 
-source_file="res://audio/bark3.wav"
-dest_files=["res://.godot/imported/bark3.wav-0e411e195d325b0405b9d6c59e7195b9.sample"]
+source_file="res://audio/bark_2.wav"
+dest_files=["res://.godot/imported/bark_2.wav-771c8e6d6bae8ac86f061909dbf35131.sample"]
 
 [params]
 
